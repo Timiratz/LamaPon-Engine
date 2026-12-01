@@ -890,11 +890,41 @@ namespace
             destination.skins.size() - 1);
     }
 
+    // A draw can use at most MaxBones, even when the source skin has more.
+    std::ptrdiff_t AddSkinPalette(
+        LamaPon::SkeletalModel& destination,
+        const ufbx_skin_deformer& source,
+        const std::vector<std::uint32_t>& clusters)
+    {
+        if (clusters.empty()
+            || clusters.size() > DirectX::IEffectSkinning::MaxBones)
+        {
+            throw std::runtime_error("Invalid FBX skin palette size.");
+        }
+        LamaPon::SkeletalSkin skin;
+        skin.name = ToString(source.name);
+        skin.joints.reserve(clusters.size());
+        skin.inverseBindMatrices.reserve(clusters.size());
+        for (const auto index : clusters)
+        {
+            if (index >= source.clusters.count)
+                throw std::runtime_error("FBX skin joint index is invalid.");
+            const auto* cluster = source.clusters.data[index];
+            if (cluster == nullptr || cluster->bone_node == nullptr)
+                throw std::runtime_error("FBX skin contains a missing bone.");
+            skin.joints.push_back(cluster->bone_node->typed_id);
+            skin.inverseBindMatrices.push_back(ToMatrix(cluster->geometry_to_bone));
+        }
+        destination.skins.emplace_back(std::move(skin));
+        return static_cast<std::ptrdiff_t>(destination.skins.size() - 1);
+    }
+
     // 面の角から共通頂点と最大4ボーンの影響度を取り込む(mesh: 元メッシュ, skin: 任意の元スキン, cornerIndex: 面の角の番号)。
     Vertex MakeVertex(
         const ufbx_mesh& mesh,
         const ufbx_skin_deformer* skin,
-        const std::uint32_t cornerIndex)
+        const std::uint32_t cornerIndex,
+        const std::vector<std::int32_t>* paletteRemap = nullptr)
     {
         // 局所または変換後の頂点位置
         const auto position =
@@ -989,10 +1019,26 @@ namespace
                     throw std::runtime_error(
                         "FBX skin joint index is invalid.");
                 }
-                joints[influence] = weight.cluster_index;
+                if (paletteRemap != nullptr)
+                {
+                    const auto local = (*paletteRemap)[weight.cluster_index];
+                    if (local < 0)
+                        throw std::runtime_error("FBX skin joint is absent from its palette.");
+                    joints[influence] = static_cast<std::uint32_t>(local);
+                }
+                else
+                {
+                    joints[influence] = weight.cluster_index;
+                }
                 weights[influence] =
                     static_cast<float>(weight.weight);
                 total += weights[influence];
+            }
+            if (influenceCount == 0 && paletteRemap != nullptr)
+            {
+                if (paletteRemap->empty() || (*paletteRemap)[0] < 0)
+                    throw std::runtime_error("FBX fallback skin joint is absent from its palette.");
+                joints[0] = static_cast<std::uint32_t>((*paletteRemap)[0]);
             }
             if (total > 0.000001f)
             {
@@ -1356,6 +1402,102 @@ namespace
         // ufbx解析結果に属する元材質
         const ufbx_material* material{};
     };
+
+    // Split only oversized skins into triangle batches whose joint palettes fit
+    // the renderer. Vertices and weights are unchanged apart from local indices.
+    void AppendPartitionedSkinParts(
+        LamaPon::SkeletalModel& model,
+        std::vector<StagingPart>& output,
+        const ufbx_node& node,
+        const ufbx_mesh& mesh,
+        const ufbx_mesh_part& part,
+        const ufbx_skin_deformer& skin)
+    {
+        constexpr std::size_t limit = DirectX::IEffectSkinning::MaxBones;
+        std::vector<std::int32_t> remap(skin.clusters.count, -1);
+        std::vector<std::uint32_t> palette;
+        palette.reserve(limit);
+        std::vector<Vertex> vertices;
+        std::vector<std::uint32_t> triangleCorners(
+            std::max<std::size_t>(mesh.max_face_triangles * 3, 3));
+        const auto* material = MaterialForPart(node, mesh, part);
+        std::size_t batchCount{};
+
+        const auto flush = [&]() {
+            if (vertices.empty())
+                return;
+            StagingPart staging;
+            staging.vertices = std::move(vertices);
+            staging.meshNode = node.typed_id;
+            staging.skin = AddSkinPalette(model, skin, palette);
+            staging.material = material;
+            output.push_back(std::move(staging));
+            ++batchCount;
+            vertices.clear();
+            palette.clear();
+            std::fill(remap.begin(), remap.end(), -1);
+        };
+
+        for (std::size_t faceIndex = 0; faceIndex < part.face_indices.count; ++faceIndex)
+        {
+            const auto sourceFace = part.face_indices.data[faceIndex];
+            if (sourceFace >= mesh.faces.count)
+                throw std::runtime_error("FBX material part references a missing face.");
+            const auto count = ufbx_triangulate_face(
+                triangleCorners.data(), triangleCorners.size(), &mesh, mesh.faces.data[sourceFace]);
+            for (std::size_t triangle = 0; triangle < count; ++triangle)
+            {
+                std::array<std::uint32_t, 12> needed{};
+                std::size_t neededCount{};
+                const auto addJoint = [&](const std::uint32_t joint) {
+                    if (joint >= skin.clusters.count)
+                        throw std::runtime_error("FBX skin joint index is invalid.");
+                    const auto end = needed.begin() + neededCount;
+                    if (std::find(needed.begin(), end, joint) == end)
+                        needed[neededCount++] = joint;
+                };
+                for (std::size_t corner = 0; corner < 3; ++corner)
+                {
+                    const auto cornerIndex = triangleCorners[triangle * 3 + corner];
+                    if (cornerIndex >= mesh.num_indices)
+                        throw std::runtime_error("FBX triangle references a missing vertex.");
+                    const auto vertexIndex = mesh.vertex_indices.data[cornerIndex];
+                    if (vertexIndex >= skin.vertices.count)
+                        throw std::runtime_error("FBX skin vertex index is invalid.");
+                    const auto& vertex = skin.vertices.data[vertexIndex];
+                    const auto influences = std::min<std::size_t>(vertex.num_weights, 4);
+                    if (influences == 0)
+                        addJoint(0);
+                    for (std::size_t influence = 0; influence < influences; ++influence)
+                    {
+                        const auto weightIndex = vertex.weight_begin + influence;
+                        if (weightIndex >= skin.weights.count)
+                            throw std::runtime_error("FBX skin weight index is invalid.");
+                        addJoint(skin.weights.data[weightIndex].cluster_index);
+                    }
+                }
+                const auto additional = static_cast<std::size_t>(std::count_if(
+                    needed.begin(), needed.begin() + neededCount,
+                    [&](const auto joint) { return remap[joint] < 0; }));
+                if (palette.size() + additional > limit)
+                    flush();
+                for (std::size_t index = 0; index < neededCount; ++index)
+                {
+                    const auto joint = needed[index];
+                    if (remap[joint] < 0)
+                    {
+                        remap[joint] = static_cast<std::int32_t>(palette.size());
+                        palette.push_back(joint);
+                    }
+                }
+                for (std::size_t corner = 0; corner < 3; ++corner)
+                    vertices.push_back(MakeVertex(mesh, &skin, triangleCorners[triangle * 3 + corner], &remap));
+            }
+        }
+        flush();
+        if (batchCount == 0)
+            throw std::runtime_error("FBX mesh part contains no supported triangles.");
+    }
 
     // 開始を0秒へ揃えてTRSを焼き込み、線形キーを作る(scene: 元の解析結果, stack: 取り込むアニメーション)。
     LamaPon::SkeletalAnimationClip ImportAnimation(
@@ -1772,7 +1914,8 @@ namespace LamaPon
             if (mesh->skin_deformers.count > 0)
             {
                 skin = mesh->skin_deformers.data[0];
-                skinIndex = AddSkin(*model, *skin);
+                if (skin->clusters.count <= DirectX::IEffectSkinning::MaxBones)
+                    skinIndex = AddSkin(*model, *skin);
             }
 
             // 材質別の描画部分番号
@@ -1785,6 +1928,11 @@ namespace LamaPon
                     mesh->material_parts.data[partIndex];
                 if (part.num_triangles == 0)
                 {
+                    continue;
+                }
+                if (skin != nullptr && skin->clusters.count > DirectX::IEffectSkinning::MaxBones)
+                {
+                    AppendPartitionedSkinParts(*model, stagingParts, *node, *mesh, part, *skin);
                     continue;
                 }
                 // 結合前の頂点と所属情報

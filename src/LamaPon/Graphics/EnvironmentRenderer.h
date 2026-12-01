@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace LamaPon
 {
@@ -58,6 +59,20 @@ namespace LamaPon
             const SkySun* sun = nullptr);
 
     public:
+        // 描画先ごとに再利用する多段ブルームの中間画像。
+        struct BloomPyramidLevel final
+        {
+            std::uint32_t width{}, height{};
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> down, up;
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> downTarget, upTarget;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> downView, upView;
+        };
+        [[nodiscard]] bool ApplyBloomPyramid(
+            ID3D11ShaderResourceView* source,
+            ID3D11RenderTargetView* destination,
+            std::uint32_t width, std::uint32_t height,
+            const BloomSettings& settings,
+            std::vector<BloomPyramidLevel>& levels);
         // ブルームを合成し、無効時は強度ゼロで描く(source: 入力SRV, destination: 別画像のRTV, width: 出力幅, height: 出力高, settings: ブルーム設定)。
         void ApplyBloom(
             ID3D11ShaderResourceView* source,
@@ -542,6 +557,9 @@ namespace LamaPon
         ID3D11Device* m_device{};
         // 寿命まで借用する描画先
         ID3D11DeviceContext* m_context{};
+        AssetManager* m_assets{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>, 4> m_bloomPyramidShaders;
+        bool m_bloomPyramidShaderFailed{};
         // 中立ビューを解決する機器
         D3D11Backend* m_backend{};
         struct ProbeBakeResources;

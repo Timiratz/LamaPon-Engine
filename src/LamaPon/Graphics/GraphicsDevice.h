@@ -675,6 +675,13 @@ namespace LamaPon
             const ScreenEffectRequest& request,
             std::uint64_t* generation = nullptr,
             std::string* error = nullptr);
+        // 登録済みの画面効果のうち指定地点のものを適用して取り除きます(target: 処理中の描画先, point: 後処理への挿入位置)。
+        // 画面へ直接合成しない描画経路（エディターのGame Viewなど）がRunPostProcessのフックから呼びます。
+        void ApplyScreenEffects(
+            RenderTarget& target,
+            ScreenEffectPoint point);
+        // 適用されずに残った登録済みの画面効果を破棄します。登録はそのフレーム限りのため、毎フレームの終わりに呼びます。
+        void DiscardQueuedScreenEffects() noexcept;
         // 次回の画面効果再読込を要求します(shaderPath: シェーダーのパス)。
         void InvalidateScreenEffectShader(
             const std::filesystem::path& shaderPath) const;

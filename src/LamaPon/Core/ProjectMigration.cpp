@@ -114,6 +114,7 @@ namespace LamaPon
                 L"shaders/LamaPonSpriteError.hlsl",
                 L"shaders/LamaPonCustomMaterial.hlsl",
                 L"shaders/LamaPonEnvironment.hlsl",
+                L"shaders/LamaPonBloomPyramid.hlsl",
                 L"shaders/LamaPonLightCulling.hlsl",
                 L"shaders/LamaPonSpriteLit.hlsl",
                 L"shaders/LamaPonSpriteMask.hlsl",

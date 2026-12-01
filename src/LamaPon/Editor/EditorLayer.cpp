@@ -627,6 +627,15 @@ namespace LamaPon
     // リモート入力を注入してImGuiフレームを開始し、段階読込と初回の撮影指示を処理します。
     void EditorLayer::BeginFrame()
     {
+        // ゲームの終了要求は、シーン更新の途中ではなくフレームの境目で再生停止へ変換します。
+        if (m_stopPlayingRequested)
+        {
+            m_stopPlayingRequested = false;
+            if (m_playing)
+            {
+                StopPlaying();
+            }
+        }
         m_editorGuiRenderer->NewFrame();
         ImGui_ImplWin32_NewFrame();
         // このフレームへ反映するリモート入力はImGui::NewFrame前に注入します。
@@ -2390,10 +2399,17 @@ namespace LamaPon
                 false,
                 &m_gameRenderTarget);
 
+            // スクリプトが登録した画面効果も、書き出したゲームと同じ地点で適用します。
             RunPostProcess(
                 m_graphics,
                 m_gameRenderTarget,
-                m_scene.PostProcessFrameData());
+                m_scene.PostProcessFrameData(),
+                [this](
+                    RenderTarget& target,
+                    const ScreenEffectPoint point)
+                {
+                    m_graphics.ApplyScreenEffects(target, point);
+                });
             m_scene.Render2D();
 
             // 遷移・読込表示の管理元

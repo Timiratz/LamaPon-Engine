@@ -764,6 +764,35 @@ namespace LamaPon
             });
     }
 
+    void GraphicsDevice::ApplyScreenEffects(
+        RenderTarget& target,
+        const ScreenEffectPoint point)
+    {
+        ApplyQueuedScreenEffects(target, point);
+    }
+
+    void GraphicsDevice::DiscardQueuedScreenEffects() noexcept
+    {
+        if (ActiveRenderingApi()
+            == RenderingApi::DirectX12Experimental)
+        {
+            // D3D12のAPI資源
+            auto* const resources = dynamic_cast<
+                Detail::GraphicsDeviceD3D12Resources*>(
+                    m_state->m_apiResources.get());
+            if (resources != nullptr)
+            {
+                resources->queuedScreenEffects.clear();
+            }
+            return;
+        }
+        // D3D11のAPI資源
+        if (auto* const resources = TryD3D11ApiResources())
+        {
+            resources->queuedScreenEffects.clear();
+        }
+    }
+
     bool GraphicsDevice::QueueScreenEffect(
         const ScreenEffectRequest& request,
         std::uint64_t* generation,

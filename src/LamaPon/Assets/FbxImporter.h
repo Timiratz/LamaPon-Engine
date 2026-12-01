@@ -22,7 +22,7 @@ namespace LamaPon
             bool* requiresForwardRole = nullptr);
 
         // FBXの三角形・スキン・アニメーションを読む(device: D3D11デバイス、空はCPU経路, context: キャッシュAPI互換用, assets: ファイルと画像の取得元, path: 元モデルのパス)。
-        // スキンはCPU経路も含め72ボーン以内に制限し、メッシュの最初のスキンだけを使う。
+        // メッシュの最初のスキンを使い、72ボーンを超える場合は三角形を描画単位ごとに分割する。
         [[nodiscard]] static std::shared_ptr<SkeletalModel> Load(
             ID3D11Device* device,
             ID3D11DeviceContext* context,

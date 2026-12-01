@@ -227,7 +227,17 @@ LamaPonCli.exe runtime replay --project "C:\path\to\MyProject" --file final-repl
 LamaPonCli.exe runtime recover --project "C:\path\to\MyProject" --id <oldSessionId>
 ```
 
-テストの`steps`では`pause`／`resume`／`step`／`input`／`timescale`／`screenshot`に加えて、`query`、`set-transform`、`set-state`、`reload`、`reload-module`を使えます。
+テストの`steps`では`pause`／`resume`／`step`／`input`／`pointer`／`timescale`／`screenshot`に加えて、`query`、`set-transform`、`set-state`、`reload`、`reload-module`を使えます。
+
+`pointer`は仮想マウスを操作します。`x`・`y`（画面左上を原点とする画素、セットで指定）、`left`・`right`・`middle`（押下中なら`true`）、`wheel`（次の1フレームだけ届く量）、`valid`を指定でき、省略した項目は直前の状態を保ちます。押下と解放は別のstepにし、間に1フレーム以上空けてください。
+
+```json
+{ "command": { "op": "pointer", "x": 640, "y": 360 }, "waitFrames": 1 },
+{ "command": { "op": "pointer", "left": true }, "waitFrames": 2 },
+{ "command": { "op": "pointer", "left": false }, "waitFrames": 1 }
+```
+
+`deterministic: true`のセッションと`pointer`を一度でも使ったセッションは、画面上の実マウスを読みません。実マウスのボタンは画面全体から読むため、テスト中に別の作業でクリックすると、その位置がゲームに届いて結果が変わるためです。`pointer`を使わない決定的なテストでは、マウスは画面外（`valid`が`false`）として扱われます。
 アサーションは`exists`、`equals`、`notEquals`、`gt`、`gte`、`lt`、`lte`、`contains`に対応し、`objects[ name=Player ]`のような配列選択もできます。
 `runtime.gameState.player.hp`のように**キー自体がドットを含む**場合も、分割探索で見つからなければ残りのパス全体を1個のキーとして引き直すため、そのまま書けます。
 ワーカーが異常終了した場合は状態が`failed`になり、ログとエラー本文を確認してから`recover`でセッションを再起動できます。
@@ -442,9 +452,20 @@ Shaderのコンパイルは最初の描画時に走るため、**描かれなか
 | `--project <dir>` | プロジェクトフォルダー（必須。`.lamapon/project.json` があること） |
 | `--scene <path>` | 撮るシーン。省略時はプロジェクトの起動シーン。`assets/` からの相対・絶対どちらでも可 |
 | `--out <file.png>` | 出力画像（既定: `render.png`） |
+| `--image-data` | PNGを書き出さず、RGBA画素をJSONの `image.rgbaBase64` に返す。シェーダーのディスクキャッシュも作らない |
+| `--pointer <JSON配列>` | 仮想ポインターを時刻順に操作する。画面上の実際のマウスは操作も参照もしない |
+| `--state-events <JSON配列>` | メモリ上のゲーム状態を時刻順に設定する。各要素は `at`（秒）、`key`（文字列）、`value`（文字列・数値・真偽値またはnull）。nullはキーを削除する |
+| `--simulate-render` | シミュレーション中もフレームごとに描画する。画面効果や描画に依存した操作の確認に使う |
+| `--wait-textures` | 指定フレーム数の描画後、段階転送中のテクスチャがなくなるまで最大120フレーム追加してから撮影する。上限内に完了しなければエラー。モデルの非同期準備や読み込み失敗の完了を保証するものではない |
+| `--profile-simulation` | シミュレーション中のCPU側の所要時間を計測し、直近最大240フレームの平均・中央値・95パーセンタイルをJSONの `simulationProfile` に返す。画像取得は計測対象外 |
+| `--snapshot` | 描画時のオブジェクト・コンポーネント・入力・フレーム統計をJSONの `runtime` に返す |
+| `--no-bloom` | 比較のため、この描画だけブルームを無効にする |
+| `--no-shadows` | 比較のため、この描画だけ平行光の影を無効にする |
+| `--shadow-bias <値>` | この描画だけ平行光の深度バイアスを上書きする（0〜0.02） |
+| `--shadow-normal-bias <値>` | この描画だけ平行光の法線バイアスを上書きする（0〜0.05） |
 | `--width <n>` `--height <n>` | 解像度の上書き（既定: プロジェクト設定） |
 | `--frames <n>` | 撮影前に描くフレーム数（既定: 4）。TAAやSSRのような「前のフレームを材料にする」効果を効かせるためのウォームアップで、撮るのは最後の1枚 |
-| `--simulate <秒>` | ゲーム時間を進めてから撮る（既定: 0）。物理で物を落ち着かせたいときなどに。1/60秒刻みで進める。**C++ Scriptがあるシーンでは、省略しても`Start()`のために1フレームだけ進めます**（Scriptが画面を作るゲームが真っ黒に写らないように） |
+| `--simulate <秒>` | 倍率適用前の時間を進めてから撮る（既定: 0）。1/60秒刻みで更新し、ゲーム側の停止・速度倍率も反映する。**C++ Scriptがあるシーンでは、省略しても`Start()`のために1フレームだけ進めます** |
 | `--input <イベント>` | 進めている間に入力Actionを押す。`Action[=向き]@秒[:押している秒数]`をカンマ区切りで指定（押している秒数の既定は0.1秒）。例: `--input "Jump@0.5:0.2,Fire@1.0"`。`--simulate`を省略した場合は「押し終わり＋0.25秒」まで自動で進め、明示した場合はその秒数を尊重します（押した直後の1コマを撮れます）。Actionはプロジェクト設定の入力アクションをそのまま使うため、自分で追加したActionもScriptへ届きます |
 
 **軸のActionを逆向きへ倒すには`=-1`を付けます。** `MoveHorizontal`は
@@ -454,6 +475,35 @@ AとDが1つのActionにまとまっているため、既定（正方向）だ�
 どちらを押したかが`value`として載ります。
 | `--warp` | GPUを使わずCPU（WARP）で描く |
 | `--d3ddebug` | 選択したDirectX APIのデバッグレイヤーを有効にする。不正な描画状態が `logs` に載る |
+
+仮想ポインターは、たとえば次のように画面内の座標とボタン状態を指定します。
+座標は指定した解像度の左上を原点とするピクセル、`at` はシミュレーション開始からの秒数です。
+`x` と `y` はセットで指定し、省略したイベントでは直前の位置を保ちます。
+`left`・`right`・`middle` は押下中なら `true`、解放するなら `false` です。
+`wheel` はそのフレームだけのホイール量です。時刻順に並べ、同じボタンの変更は1フレーム以上離してください。
+
+```powershell
+$events = '[{"at":4.5,"x":40,"y":200,"left":true},{"at":4.6,"left":false}]'
+LamaPonCli render --project C:\work\MyGame --width 640 --height 360 --simulate 5 --simulate-render --pointer $events --image-data
+```
+
+`--simulate` を省略すると最後の入力から0.25秒後まで進めます。指定した時間より後のポインターイベントはエラーになります。
+描画には別の非表示ウィンドウとゲームインスタンスを使うため、編集中のゲーム画面の状態を取得するものではありません。
+
+画像の段階転送が続いていると、指定フレーム数に到達しても低解像度の仮画像が写る場合があります。
+`--wait-textures` は転送キューが空になるまでゼロ秒更新と追加描画を行い、その後の画像を取得します。
+JSONの `frames` は実際に描画したフレーム数、`textureUploadsPending` は撮影時の待機件数、
+`waitedForTextures` はオプションの指定有無です。未指定時は従来どおり `--frames` の数だけ描画し、
+キューの完了は待ちません。シェーダーのフォールバックや読み込み失敗は `problems`・`logs` も確認してください。
+
+`--state-events` も同じ1/60秒刻みで、該当する更新の直前に状態を設定します。同じキーに対する操作は1フレーム以上離してください。
+未指定の `--simulate` は最後の状態イベントも含めて延長されます。これらは一時的な実行インスタンス内の値で、シーンファイルやプレイヤーの実行中ゲームには書き戻しません。
+
+`--profile-simulation --simulate-render --snapshot` は更新と描画を含むCPU側の時間と最後のフレームの計測区間を返します。
+描画を省略した計測は更新のみです。GPU処理の完了時間やゲームの実際のフレームレートを直接測るものではなく、
+最後の240フレームより前の起動・初期ロードは集計に含まれません。比較時は解像度・入力・設定・測定時間を揃えてください。
+`simulationProfile.scopes` は区間名ごとに全フレームの呼出数と1フレーム当たりの平均時間を返します。
+同名区間は合算し、実行されなかったフレームも平均に含みます。区間は入れ子になるため、異なる名前の時間を足し合わせないでください。
 
 ## newのオプション
 
@@ -477,6 +527,7 @@ JSONの `startupScene` に起動シーンのパスが入るので、続けて `r
 |---|---|
 | `--project <dir>` | プロジェクトフォルダー（必須） |
 | `--config <c>` | `Release` または `Debug`（既定: このツール自身と同じ構成） |
+| `--optimized` | 配布時や実行性能の測定向けに、Game Moduleを最適化してビルドする |
 
 - JSONの `buildErrors` に **コンパイラ／CMakeのerror診断行だけ**が抜き出されます
   （`error C2065` や`CMake Error`など）。`winerror.h`のようにファイル名へ
@@ -489,6 +540,8 @@ JSONの `startupScene` に起動シーンのパスが入るので、続けて `r
   既存のDLLが残っている失敗時と、変更のない最新状態からの成功時は`false`です
 - Visual StudioのC++ツールセットが必要です（エディターの
   自動ビルドと同じ前提）
+- ソースツリー内の開発ビルドはソースツリーのSDKヘッダーと実行中CLIのRuntimeを使い、
+  別の場所にインストールされたCLIはその隣にあるSDKを使います。
 
 ## exportのオプション
 
@@ -657,9 +710,9 @@ LamaPonCli.exe render --project . --scene scenes/main.scene.json --out check.png
 - **画像が一色だけ（`uniqueColors: 1`）** — シーンにメインカメラが
   無いか、カメラが何も映していません。
   `logs` に警告が出ます
-- **C++ Scriptが動いていない** — renderはGame Moduleを読み込みません。
-  シーンに置いてあるものをそのまま描きます（`--simulate` も物理とアニメーションだけ進めます）。
-  Scriptが生成するものを撮りたい場合は、今のところ実行中のゲームからは撮れません
+- **C++ Scriptが動いていない** — `render` はGame Moduleを読み込みます。
+  `gameModule.loaded` と `gameModule.reason` を確認し、必要なら `build` を実行してください。
+  シミュレーションは独立した実行インスタンスで行うため、既に実行中のゲームの状態は取得しません
 - **スクリーンショットが実行画面と微妙に違う** — 垂直同期は切って
   撮ります。
   それ以外の品質設定はプロジェクト設定のままです

@@ -66,6 +66,8 @@ namespace LamaPon
 
         // 未保存変更などを確認し、ウィンドウを閉じてよければtrueを返す。
         [[nodiscard]] virtual bool ConfirmClose() { return true; }
+        // 再生中のゲームが終了を要求したときに呼ばれます。エディターは再生を止めます。
+        virtual void OnGameQuitRequested() {}
 
     protected:
         // 派生クラスからレイヤーを初期化します。

@@ -177,6 +177,23 @@ namespace LamaPon
         {
             return m_prefetchFailureCount;
         }
+        // ゲームの終了を要求します。書き出したゲームはウィンドウを閉じ、エディターでは再生を止めます。
+        void RequestQuit() noexcept
+        {
+            m_quitRequested = true;
+        }
+        // 終了要求があるか返します。
+        [[nodiscard]] bool QuitRequested() const noexcept
+        {
+            return m_quitRequested;
+        }
+        // 終了要求を返して消去します。実行環境がフレームごとに呼びます。
+        [[nodiscard]] bool ConsumeQuitRequest() noexcept
+        {
+            const bool requested = m_quitRequested;
+            m_quitRequested = false;
+            return requested;
+        }
         // シーンをまたいで保持する実行時状態への参照を返します。
         [[nodiscard]] RuntimeGameState&
             State() noexcept
@@ -424,5 +441,7 @@ namespace LamaPon
         float m_loadingScreenTime{};
         // 適用を試みた音楽減衰係数
         float m_appliedMusicFade{ 1.0f };
+        // ScriptからのRequestQuitを実行環境が処理するまで保持する指定
+        bool m_quitRequested{};
     };
 }

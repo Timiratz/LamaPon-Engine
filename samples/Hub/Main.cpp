@@ -560,6 +560,7 @@ namespace
             std::filesystem::create_directories(
                 Hub::DefaultProjectsDirectory());
             RefreshRecentProjects();
+            SetTimer(m_window, RecentProjectsTimer, 750, nullptr);
             LayoutControls();
         }
 
@@ -794,9 +795,16 @@ namespace
         }
 
         // 保存済みRecent ProjectをListへ反映します。
-        void RefreshRecentProjects()
+        void RefreshRecentProjects(bool preserveSelection = false)
         {
+            const auto index = SelectedProjectIndex();
+            const auto selection = preserveSelection && index >= 0
+                ? m_projects[index].path : std::filesystem::path{};
+            // Read the timestamp first so a concurrent change is retried on the next tick.
+            std::error_code error;
+            const auto stamp = std::filesystem::last_write_time(Hub::SettingsPath(), error);
             m_projects = Hub::LoadRecentProjects();
+            m_recentProjectsStamp = stamp;
             SendMessageW(m_recentProjects, LB_RESETCONTENT, 0, 0);
             // recent Projectを追加(project: 対象)。
             for (const auto& project : m_projects)
@@ -815,7 +823,10 @@ namespace
             // Projectがある場合は先頭を選択状態にします。
             if (!m_projects.empty())
             {
-                SendMessageW(m_recentProjects, LB_SETCURSEL, 0, 0);
+                const auto selected = std::find_if(m_projects.begin(), m_projects.end(),
+                    [&](const auto& project) { return project.path == selection; });
+                const auto row = selected == m_projects.end() ? 0 : selected - m_projects.begin();
+                SendMessageW(m_recentProjects, LB_SETCURSEL, static_cast<WPARAM>(row), 0);
             }
         }
 
@@ -1153,6 +1164,22 @@ namespace
             // Hub windowのmessageを振り分けます。
             switch (message)
             {
+            case WM_TIMER:
+                if (wParam == RecentProjectsTimer)
+                {
+                    try
+                    {
+                        std::error_code error;
+                        const auto stamp = std::filesystem::last_write_time(Hub::SettingsPath(), error);
+                        if (!error && stamp != m_recentProjectsStamp) RefreshRecentProjects(true);
+                    }
+                    catch (const std::exception& exception)
+                    {
+                        SetStatus(LamaPon::Utf8ToWide(exception.what()));
+                    }
+                    return 0;
+                }
+                return DefWindowProcW(m_window, message, wParam, lParam);
             // UI部品と更新確認を初期化します。
             case WM_CREATE:
                 // window生成時の初期化失敗を捕捉します。
@@ -1331,6 +1358,8 @@ namespace
         std::thread m_updateThread;
         // 表示中のRecent Project
         std::vector<Hub::RecentProject> m_projects;
+        static constexpr UINT_PTR RecentProjectsTimer = 1;
+        std::filesystem::file_time_type m_recentProjectsStamp{};
     };
 }
 // Hubを起動します(instance: process instance, showCommand: 表示方法)。

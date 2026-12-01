@@ -7,6 +7,7 @@
 
 #include "LamaPon/Assets/AssetManager.h"
 #include "LamaPon/Core/PathUtils.h"
+#include "LamaPon/Core/Log.h"
 
 #include <DirectXPackedVector.h>
 #include <d3dcompiler.h>
@@ -480,6 +481,7 @@ namespace LamaPon
         const std::filesystem::path& shaderPath)
         : m_device(device)
         , m_context(context)
+        , m_assets(&assets)
     {
         if (device == nullptr || context == nullptr)
         {
@@ -1461,6 +1463,144 @@ namespace LamaPon
             previousStencilReference);
         m_context->RSSetState(
             previousRasterizer.Get());
+    }
+
+    bool EnvironmentRenderer::ApplyBloomPyramid(
+        ID3D11ShaderResourceView* source,
+        ID3D11RenderTargetView* destination,
+        const std::uint32_t width, const std::uint32_t height,
+        const BloomSettings& settings,
+        std::vector<BloomPyramidLevel>& levels)
+    {
+        if (!source || !destination || !width || !height || m_bloomPyramidShaderFailed)
+            return false;
+
+        try
+        {
+            if (!m_bloomPyramidShaders[0])
+            {
+                constexpr std::array<const char*, 4> entries{
+                    "PSPrefilter", "PSDownsample", "PSUpsample", "PSComposite" };
+                decltype(m_bloomPyramidShaders) shaders;
+                for (std::size_t i = 0; i < entries.size(); ++i)
+                {
+                    const auto code = CompileShader(*m_assets,
+                        m_assets->ResolvePath("shaders/LamaPonBloomPyramid.hlsl"),
+                        entries[i], "ps_5_0");
+                    ThrowIfFailed(m_device->CreatePixelShader(code->GetBufferPointer(),
+                        code->GetBufferSize(), nullptr, shaders[i].GetAddressOf()),
+                        "Create bloom pyramid pixel shader");
+                }
+                m_bloomPyramidShaders = std::move(shaders);
+            }
+
+            const auto firstWidth = std::max(width / 2u, 1u);
+            const auto firstHeight = std::max(height / 2u, 1u);
+            const float logs = std::log2(static_cast<float>(std::max(firstWidth, firstHeight)))
+                + std::clamp(settings.diffusion, 1.0f, 10.0f) - 10.0f;
+            const float floorLogs = std::floor(logs);
+            const auto count = static_cast<std::size_t>(std::clamp(static_cast<int>(floorLogs), 1, 16));
+            const float sampleScale = 0.5f + logs - floorLogs;
+
+            if (levels.size() != count || levels.empty()
+                || levels[0].width != firstWidth || levels[0].height != firstHeight)
+            {
+                std::vector<BloomPyramidLevel> replacement(count);
+                auto w = firstWidth;
+                auto h = firstHeight;
+                for (auto& level : replacement)
+                {
+                    level.width = w;
+                    level.height = h;
+                    D3D11_TEXTURE2D_DESC desc{};
+                    desc.Width = w;
+                    desc.Height = h;
+                    desc.MipLevels = desc.ArraySize = 1;
+                    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                    desc.SampleDesc.Count = 1;
+                    desc.Usage = D3D11_USAGE_DEFAULT;
+                    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                    auto create = [&](auto& texture, auto& target, auto& view)
+                    {
+                        ThrowIfFailed(m_device->CreateTexture2D(&desc, nullptr, texture.GetAddressOf()), "Create bloom texture");
+                        ThrowIfFailed(m_device->CreateRenderTargetView(texture.Get(), nullptr, target.GetAddressOf()), "Create bloom target");
+                        ThrowIfFailed(m_device->CreateShaderResourceView(texture.Get(), nullptr, view.GetAddressOf()), "Create bloom view");
+                    };
+                    create(level.down, level.downTarget, level.downView);
+                    create(level.up, level.upTarget, level.upView);
+                    w = std::max(w / 2u, 1u);
+                    h = std::max(h / 2u, 1u);
+                }
+                levels = std::move(replacement);
+            }
+
+            m_context->IASetInputLayout(nullptr);
+            m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            m_context->VSSetShader(m_vertexShader.Get(), nullptr, 0);
+            ID3D11Buffer* buffers[]{ m_bloomBuffer.Get() };
+            m_context->PSSetConstantBuffers(1, 1, buffers);
+            ID3D11SamplerState* samplers[]{ m_sampler.Get() };
+            m_context->PSSetSamplers(0, 1, samplers);
+            // 中間画像は前段の半透明・加算ブレンド状態を継承せず、毎回上書きする。
+            constexpr float blendFactor[4]{};
+            m_context->OMSetBlendState(nullptr, blendFactor, 0xffffffffu);
+            m_context->OMSetDepthStencilState(m_depthDisabled.Get(), 0);
+            m_context->RSSetState(m_rasterizer.Get());
+            auto draw = [&](std::size_t shader, ID3D11ShaderResourceView* input,
+                ID3D11ShaderResourceView* high, ID3D11RenderTargetView* output,
+                std::uint32_t inWidth, std::uint32_t inHeight,
+                std::uint32_t outWidth, std::uint32_t outHeight)
+            {
+                const BloomConstants constants{
+                    { 1.0f / static_cast<float>(inWidth), 1.0f / static_cast<float>(inHeight) },
+                    std::clamp(settings.threshold, 0.0f, 4.0f),
+                    std::clamp(settings.intensity, 0.0f, 8.0f), sampleScale,
+                    { std::clamp(settings.softKnee, 0.0f, 1.0f), 65472.0f, 0.0f } };
+                m_context->UpdateSubresource(m_bloomBuffer.Get(), 0, nullptr, &constants, 0, 0);
+                ID3D11RenderTargetView* targets[]{ output };
+                m_context->OMSetRenderTargets(1, targets, nullptr);
+                const D3D11_VIEWPORT viewport{ 0, 0, static_cast<float>(outWidth),
+                    static_cast<float>(outHeight), 0, 1 };
+                m_context->RSSetViewports(1, &viewport);
+                m_context->PSSetShader(m_bloomPyramidShaders[shader].Get(), nullptr, 0);
+                ID3D11ShaderResourceView* resources[]{ input, high };
+                m_context->PSSetShaderResources(0, 2, resources);
+                m_context->Draw(3, 0);
+                ID3D11ShaderResourceView* empty[]{ nullptr, nullptr };
+                m_context->PSSetShaderResources(0, 2, empty);
+            };
+
+            auto* input = source;
+            auto inWidth = width;
+            auto inHeight = height;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                auto& level = levels[i];
+                draw(i == 0 ? 0 : 1, input, nullptr, level.downTarget.Get(),
+                    inWidth, inHeight, level.width, level.height);
+                input = level.downView.Get();
+                inWidth = level.width;
+                inHeight = level.height;
+            }
+            for (std::size_t i = count - 1; i > 0; --i)
+            {
+                auto& level = levels[i - 1];
+                draw(2, input, level.downView.Get(), level.upTarget.Get(),
+                    inWidth, inHeight, level.width, level.height);
+                input = level.upView.Get();
+                inWidth = level.width;
+                inHeight = level.height;
+            }
+            draw(3, input, source, destination, inWidth, inHeight, width, height);
+            return true;
+        }
+        catch (const std::exception& error)
+        {
+            Logger::Instance().Warning(std::string("Multi-scale bloom unavailable; using standard bloom: ") + error.what());
+            m_bloomPyramidShaderFailed = true;
+            levels.clear();
+            return false;
+        }
     }
 
     void EnvironmentRenderer::ApplyBloom(

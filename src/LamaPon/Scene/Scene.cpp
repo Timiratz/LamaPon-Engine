@@ -4084,6 +4084,8 @@ namespace LamaPon
             std::clamp(m_bloom.intensity, 0.0f, 8.0f);
         m_bloom.radius =
             std::clamp(m_bloom.radius, 0.25f, 12.0f);
+        m_bloom.diffusion = std::clamp(m_bloom.diffusion, 1.0f, 10.0f);
+        m_bloom.softKnee = std::clamp(m_bloom.softKnee, 0.0f, 1.0f);
     }
 
     void Scene::SetScreenOutlineSettings(

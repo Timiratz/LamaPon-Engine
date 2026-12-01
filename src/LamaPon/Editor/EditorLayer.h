@@ -137,6 +137,8 @@ namespace LamaPon
 
         // ゲーム再生中かを返します。
         [[nodiscard]] bool IsPlaying() const noexcept override { return m_playing; }
+        // 再生中のゲームが終了を要求したら、次のフレーム開始時に再生を止めます。
+        void OnGameQuitRequested() override { m_stopPlayingRequested = m_playing; }
         // ゲーム再生中で、更新と音声を停止しているかを返します。
         [[nodiscard]] bool IsPaused() const noexcept override
         {
@@ -1744,6 +1746,8 @@ namespace LamaPon
         bool m_statusIsError{};
         // ゲーム再生中か
         bool m_playing{};
+        // ゲームがRequestQuitした後、次のフレーム開始時に再生を止める指定
+        bool m_stopPlayingRequested{};
         // 描画を続けたまま更新と音声を止める状態
         bool m_paused{};
         // Applicationが1回だけ消費します。

@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 
 namespace
@@ -962,26 +963,26 @@ namespace LamaPon
             return;
         }
         // 共有効果を通常パスへ戻し、終了時の解除を予約する(effect: 借用する共有効果)。
-        const auto prepareEffect = [context](LitEffect* const effect)
-            -> std::unique_ptr<MaterialPassScope>
+        const auto prepareEffect = [context](
+            LitEffect* const effect,
+            std::optional<MaterialPassScope>& scope)
         {
             if (effect == nullptr)
             {
-                return {};
+                return;
             }
             effect->SetInstancingEnabled(false);
             effect->SetTessellationDrawEnabled(false);
             effect->SelectColorPass(0);
-            return std::make_unique<MaterialPassScope>(
-                *effect,
-                context);
+            scope.emplace(*effect, context);
         };
         // 共有効果の描画終了時の解除
-        auto materialPassScope = prepareEffect(customEffect);
+        std::optional<MaterialPassScope> materialPassScope;
         // 静的効果の描画終了時の解除
-        auto staticMaterialPassScope = staticManifestEffect != customEffect
-            ? prepareEffect(staticManifestEffect)
-            : nullptr;
+        std::optional<MaterialPassScope> staticMaterialPassScope;
+        prepareEffect(customEffect, materialPassScope);
+        if (staticManifestEffect != customEffect)
+            prepareEffect(staticManifestEffect, staticMaterialPassScope);
 
         // 採取したノード局所姿勢
         std::vector<SkeletalPoseTransform> localPose;
