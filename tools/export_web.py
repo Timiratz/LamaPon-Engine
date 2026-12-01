@@ -389,6 +389,7 @@ PORTABLE_SCENE_LOAD_TOKEN = re.compile(
 )
 PORTABLE_UNSUPPORTED_SCENE_METHODS = (
     "RequestLoadAsync", "RequestReloadAsync", "RequestLoadAdditive",
+    "RequestQuit", "QuitRequested", "ConsumeQuitRequest",
     "RequestLoadAdditiveAsync", "RequestUnload", "IsLoading", "LoadProgress",
     "LoadState", "SetDefaultTransition", "DefaultTransition", "PlayTransition",
     "TransitionCoverage", "ActiveTransition", "TransitionPhase", "IsTransitioning",

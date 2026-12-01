@@ -190,6 +190,12 @@ namespace LamaPon
         float intensity{ 0.45f };
         // ぼかしサンプルの半径
         float radius{ 2.0f };
+        // 複数解像度で広がりを作るブルームを使う。
+        bool multiScale{};
+        // 多段ブルームの広がり（1～10）。
+        float diffusion{ 10.0f };
+        // 抽出しきい値の滑らかさ（0～1）。
+        float softKnee{ 0.5f };
     };
 
     // 深度から再構成した法線と距離差で形状の境界を描くアウトライン。

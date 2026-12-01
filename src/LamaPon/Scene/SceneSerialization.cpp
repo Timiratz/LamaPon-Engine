@@ -4717,7 +4717,10 @@ namespace
                     { "enabled", scene.Bloom().enabled },
                     { "threshold", scene.Bloom().threshold },
                     { "intensity", scene.Bloom().intensity },
-                    { "radius", scene.Bloom().radius }
+                    { "radius", scene.Bloom().radius },
+                    { "multiScale", scene.Bloom().multiScale },
+                    { "diffusion", scene.Bloom().diffusion },
+                    { "softKnee", scene.Bloom().softKnee }
                 } },
                 { "screenOutline", {
                     { "enabled", scene.ScreenOutline().enabled },
@@ -5705,6 +5708,9 @@ namespace LamaPon
                     bloom->value(
                         "radius",
                         settings.radius);
+                settings.multiScale = bloom->value("multiScale", settings.multiScale);
+                settings.diffusion = bloom->value("diffusion", settings.diffusion);
+                settings.softKnee = bloom->value("softKnee", settings.softKnee);
                 SetBloomSettings(settings);
             }
             // 画面輪郭JSONの格納位置

@@ -22,7 +22,7 @@ LamaPon Hub、プロジェクト設定、ゲームのエクスポート、ディ
 「3D学習」「2D学習」には、さらに遊べるScene、`LEARNING.md`、`learning/journey.json`、`learning/design-note.md`、コメント付き`assets/scripts/LearningPlayer.cpp`が入ります。[学習ロードマップ](learning-path.md)も参照してください。
 
 3D／2Dは最小構成です。`scripts`や`textures`などは必要になったときにAsset Browserから作成してください。
-履歴は`%LOCALAPPDATA%/LamaPon/hub.json`へ保存されます。
+HubとCLIは同じユーザーの `%USERPROFILE%/.lamapon/hub.json` に履歴を保存します。以前の `%LOCALAPPDATA%/LamaPon/hub.json` にある履歴は、各実行環境が初めて新しい設定を使うときに取り込みます。CLIでプロジェクトを登録・除外すると、起動中のHubの一覧も自動で更新されます。
 
 Hubは起動時にバックグラウンドでリポジトリ（`LamaPon-Engine`）の最新版を確認し、新しいエンジンが公開されていればタイトル下へ通知バナーを表示します（「ダウンロードページを開く」「このバージョンをスキップ」）。プライベートまたはリリースがない間は、認証なしでは取得できないため通知しません。
 オフライン時や配布リポジトリが未作成の間は何も表示されません。

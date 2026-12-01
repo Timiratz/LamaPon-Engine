@@ -151,6 +151,7 @@ namespace LamaPon::Detail
             const std::array<DirectX::XMFLOAT4, 8>& parameters);
 
         // 現在のHDRカラー資源
+        std::vector<EnvironmentRenderer::BloomPyramidLevel> m_bloomPyramid;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_colorTexture;
         // 現在のカラー描画先
         Microsoft::WRL::ComPtr<ID3D11RenderTargetView> m_renderTargetView;

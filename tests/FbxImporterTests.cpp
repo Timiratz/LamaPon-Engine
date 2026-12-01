@@ -4,6 +4,9 @@
 #include "LamaPon/Graphics/SkeletalModel.h"
 
 #include <d3d11.h>
+#include <Effects.h>
+#include <VertexTypes.h>
+#include <ufbx.h>
 #include <objbase.h>
 #include <wrl/client.h>
 
@@ -14,6 +17,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -65,6 +69,44 @@ namespace
         return false;
     }
 
+    // Read-only inspection of the imported hierarchy, useful for locating attachment joints.
+    int PrintRig(const std::filesystem::path& path)
+    {
+        LamaPon::AssetManager assets(nullptr, nullptr);
+        const auto model = LamaPon::FbxImporter::Load(nullptr, nullptr, assets, path);
+        Require(model != nullptr, "FBX could not be read.");
+        for (std::size_t index = 0; index < model->nodes.size(); ++index)
+        {
+            const auto& node = model->nodes[index];
+            const auto& p = node.bindPose.translation;
+            const auto& q = node.bindPose.rotation;
+            const auto& s = node.bindPose.scale;
+            std::cout << index << " parent=" << node.parent << " " << node.name
+                << " position=" << p.x << ',' << p.y << ',' << p.z
+                << " rotation=" << q.x << ',' << q.y << ',' << q.z << ',' << q.w
+                << " scale=" << s.x << ',' << s.y << ',' << s.z << '\n';
+        }
+        for (const auto& clip : model->animations)
+            std::cout << "clip " << clip.name << " duration=" << clip.duration << '\n';
+        ufbx_error error{};
+        const auto scene = std::unique_ptr<ufbx_scene, decltype(&ufbx_free_scene)>(
+            ufbx_load_file(path.string().c_str(), nullptr, &error), &ufbx_free_scene);
+        Require(scene != nullptr, "Reference FBX could not be read.");
+        for (std::size_t i = 0; i < scene->meshes.count; ++i)
+        {
+            const auto& mesh = *scene->meshes.data[i];
+            std::cout << "mesh " << mesh.name.data << " corners=" << mesh.num_indices
+                << " vertexColor=" << mesh.vertex_color.exists;
+            if (mesh.vertex_color.exists && mesh.num_indices > 0)
+            {
+                const auto color = ufbx_get_vertex_vec4(&mesh.vertex_color, 0);
+                std::cout << " firstColor=" << color.x << ',' << color.y << ',' << color.z << ',' << color.w;
+            }
+            std::cout << '\n';
+        }
+        return 0;
+    }
+
 
     // ReadBuffer(device: GPUデバイス, context: GPU文脈, buffer: 読み取り元): ステージング経由で内容をCPUへ読み戻す。
     [[nodiscard]] std::vector<std::uint8_t> ReadBuffer(
@@ -108,6 +150,145 @@ namespace
             description.ByteWidth);
         context->Unmap(copy.Get(), 0);
         return bytes;
+    }
+
+    // Optional, read-only regression check for an externally supplied animated FBX.
+    // Compare every output corner and its palette-resolved weights with ufbx.
+    int RunSkinComparison(const std::filesystem::path& path, const bool requireLarge)
+    {
+        LamaPon::AssetManager assets(nullptr, nullptr);
+        const auto model = LamaPon::FbxImporter::Load(nullptr, nullptr, assets, path);
+        Require(model && !model->animations.empty(), "An animated FBX is required.");
+
+        ufbx_load_opts options{};
+        options.target_axes = ufbx_axes_right_handed_y_up;
+        options.target_unit_meters = 1.0f;
+        options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+        options.geometry_transform_handling = UFBX_GEOMETRY_TRANSFORM_HANDLING_MODIFY_GEOMETRY;
+        options.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_HELPER_NODES;
+        options.pivot_handling = UFBX_PIVOT_HANDLING_ADJUST_TO_PIVOT;
+        options.clean_skin_weights = true;
+        options.generate_missing_normals = true;
+        options.normalize_normals = true;
+        options.normalize_tangents = true;
+        options.use_blender_pbr_material = true;
+        options.node_depth_limit = 512;
+        ufbx_error error{};
+        const auto scene = std::unique_ptr<ufbx_scene, decltype(&ufbx_free_scene)>(
+            ufbx_load_file(path.string().c_str(), &options, &error), &ufbx_free_scene);
+        Require(scene != nullptr, "Reference FBX could not be read.");
+
+        using Vertex = DirectX::VertexPositionNormalTangentColorTextureSkinning;
+        std::size_t primitiveIndex{};
+        std::size_t cornerCount{};
+        bool sawLargeSkin{};
+        std::unordered_set<std::size_t> usedBones;
+        for (std::size_t ni = 0; ni < scene->nodes.count; ++ni)
+        {
+            const auto* node = scene->nodes.data[ni];
+            const auto* mesh = node->mesh;
+            if (!mesh || !node->visible)
+                continue;
+            const auto* skin = mesh->skin_deformers.count ? mesh->skin_deformers.data[0] : nullptr;
+            sawLargeSkin |= skin && skin->clusters.count > DirectX::IEffectSkinning::MaxBones;
+            std::vector<std::uint32_t> triangles(std::max<std::size_t>(mesh->max_face_triangles * 3, 3));
+            for (std::size_t pi = 0; pi < mesh->material_parts.count; ++pi)
+            {
+                const auto& part = mesh->material_parts.data[pi];
+                if (!part.num_triangles)
+                    continue;
+                std::size_t indexInPrimitive{};
+                for (std::size_t fi = 0; fi < part.face_indices.count; ++fi)
+                {
+                    const auto faceIndex = part.face_indices.data[fi];
+                    Require(faceIndex < mesh->faces.count, "Reference face is invalid.");
+                    const auto triangleCount = ufbx_triangulate_face(
+                        triangles.data(), triangles.size(), mesh, mesh->faces.data[faceIndex]);
+                    for (std::size_t ci = 0; ci < triangleCount * 3; ++ci)
+                    {
+                        while (primitiveIndex < model->primitives.size()
+                            && indexInPrimitive == model->primitives[primitiveIndex].cpuIndices.size())
+                        {
+                            ++primitiveIndex;
+                            indexInPrimitive = 0;
+                        }
+                        Require(primitiveIndex < model->primitives.size(), "Output is missing a triangle batch.");
+                        const auto& primitive = model->primitives[primitiveIndex];
+                        Require(primitive.meshNode == node->typed_id, "Output mesh node changed.");
+                        Require(primitive.cpuVertexStride == sizeof(Vertex), "Unexpected vertex format.");
+                        const auto index = primitive.cpuIndices[indexInPrimitive++];
+                        const auto offset = static_cast<std::size_t>(index) * primitive.cpuVertexStride;
+                        Require(offset + sizeof(Vertex) <= primitive.cpuVertexData.size(), "Vertex index is invalid.");
+                        Vertex vertex;
+                        std::memcpy(&vertex, primitive.cpuVertexData.data() + offset, sizeof(vertex));
+                        const auto sourceCorner = triangles[ci];
+                        const auto position = ufbx_get_vertex_vec3(&mesh->vertex_position, sourceCorner);
+                        Require(std::abs(vertex.position.x - position.x) < 0.0001f
+                            && std::abs(vertex.position.y - position.y) < 0.0001f
+                            && std::abs(vertex.position.z - position.z) < 0.0001f,
+                            "Output vertex position changed.");
+                        if (skin)
+                        {
+                            Require(primitive.skin >= 0
+                                && static_cast<std::size_t>(primitive.skin) < model->skins.size(),
+                                "Output skin is missing.");
+                            const auto& palette = model->skins[static_cast<std::size_t>(primitive.skin)];
+                            Require(!palette.joints.empty()
+                                && palette.joints.size() <= DirectX::IEffectSkinning::MaxBones
+                                && palette.joints.size() == palette.inverseBindMatrices.size(),
+                                "Output skin palette is invalid.");
+                            const auto sourceVertex = mesh->vertex_indices.data[sourceCorner];
+                            const auto& influences = skin->vertices.data[sourceVertex];
+                            const auto count = std::min<std::size_t>(influences.num_weights, 4);
+                            std::array<std::uint32_t, 4> sourceJoints{};
+                            std::array<float, 4> sourceWeights{};
+                            float total{};
+                            for (std::size_t i = 0; i < count; ++i)
+                            {
+                                const auto& weight = skin->weights.data[influences.weight_begin + i];
+                                sourceJoints[i] = weight.cluster_index;
+                                sourceWeights[i] = static_cast<float>(weight.weight);
+                                total += sourceWeights[i];
+                            }
+                            if (total > 0.000001f)
+                                for (auto& weight : sourceWeights) weight /= total;
+                            else
+                                sourceWeights = {1, 0, 0, 0};
+                            for (std::size_t i = 0; i < 4; ++i)
+                            {
+                                const auto local = (vertex.indices >> (i * 8)) & 0xffu;
+                                const auto actualWeight = static_cast<float>((vertex.weights >> (i * 8)) & 0xffu) / 255.0f;
+                                Require(std::abs(actualWeight - sourceWeights[i]) <= 1.1f / 255.0f,
+                                    "Output skin weight changed.");
+                                if (actualWeight == 0.0f)
+                                    continue;
+                                Require(local < palette.joints.size(), "Output joint index is invalid.");
+                                const auto sourceJoint = sourceJoints[i];
+                                Require(sourceJoint < skin->clusters.count
+                                    && skin->clusters.data[sourceJoint]->bone_node,
+                                    "Reference joint is missing.");
+                                const auto expected = skin->clusters.data[sourceJoint]->bone_node->typed_id;
+                                Require(palette.joints[local] == expected, "Output joint mapping changed.");
+                                usedBones.insert(expected);
+                            }
+                        }
+                        ++cornerCount;
+                    }
+                }
+                Require(primitiveIndex < model->primitives.size()
+                    && indexInPrimitive == model->primitives[primitiveIndex].cpuIndices.size(),
+                    "Output batch crossed a material boundary.");
+                ++primitiveIndex;
+            }
+        }
+        Require(sawLargeSkin == requireLarge, "Input has the wrong skin size for this test.");
+        Require(primitiveIndex == model->primitives.size(), "Output contains extra batches.");
+        if (requireLarge)
+            Require(usedBones.size() > DirectX::IEffectSkinning::MaxBones,
+                "The test did not exercise more than 72 weighted joints.");
+        std::cout << "FBX skin comparison: " << cornerCount << " corners, "
+            << usedBones.size() << " weighted joints, " << model->skins.size() << " palettes\n";
+        return 0;
     }
 
     // RunTest(): FBXインポート、キャッシュ、アニメーションを検証する。
@@ -545,7 +726,7 @@ namespace
 }
 
 // main(): COM寿命を管理してFBXインポート検査を実行する。
-int main()
+int main(int argc, char** argv)
 {
     // COM初期化結果
     const HRESULT comResult =
@@ -558,7 +739,16 @@ int main()
     // 検査失敗を終了コードへ変換する。
     try
     {
-        exitCode = RunTest();
+        if (argc == 1)
+            exitCode = RunTest();
+        else if (argc == 3 && std::string_view(argv[1]) == "--inspect-rig")
+            exitCode = PrintRig(std::filesystem::path(argv[2]));
+        else if (argc == 3 && (std::string_view(argv[1]) == "--large-skin"
+            || std::string_view(argv[1]) == "--small-skin"))
+            exitCode = RunSkinComparison(std::filesystem::path(argv[2]),
+                std::string_view(argv[1]) == "--large-skin");
+        else
+            throw std::invalid_argument("Use --inspect-rig <fbx>, --large-skin <fbx> or --small-skin <fbx>.");
     }
     // 例外(exception: 検査失敗情報)を診断へ変換する。
     catch (const std::exception& exception)

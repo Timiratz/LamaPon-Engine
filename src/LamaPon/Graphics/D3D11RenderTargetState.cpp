@@ -86,6 +86,7 @@ namespace LamaPon
         }
 
         m_initialized = false;
+        m_bloomPyramid.clear();
         m_ownerDevice.Reset();
         m_currentColorView.Reset();
         m_postColorView.Reset();
@@ -829,12 +830,14 @@ namespace LamaPon
         {
             return;
         }
-        renderer.ApplyBloom(
-            m_shaderResourceView.Get(),
-            m_postRenderTargetView.Get(),
-            m_width,
-            m_height,
-            settings);
+        if (!settings.multiScale || !renderer.ApplyBloomPyramid(
+                m_shaderResourceView.Get(), m_postRenderTargetView.Get(),
+                m_width, m_height, settings, m_bloomPyramid))
+        {
+            if (!settings.multiScale) m_bloomPyramid.clear();
+            renderer.ApplyBloom(m_shaderResourceView.Get(),
+                m_postRenderTargetView.Get(), m_width, m_height, settings);
+        }
         SwapPostProcessBuffers();
     }
 

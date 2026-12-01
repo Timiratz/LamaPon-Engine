@@ -517,6 +517,18 @@ namespace LamaPon
                     m_scene->Update(Time::DeltaTime());
                     if (m_networkSceneBridge) m_networkSceneBridge->AfterSimulation(rawDeltaTime);
                 }
+                // SceneManager::RequestQuit: 書き出したゲームは窓を閉じ、エディターは再生だけを止めます。
+                if (m_scene->Scenes().ConsumeQuitRequest())
+                {
+                    if (m_layer)
+                    {
+                        m_layer->OnGameQuitRequested();
+                    }
+                    else if (m_window.Handle())
+                    {
+                        PostMessageW(m_window.Handle(), WM_CLOSE, 0, 0);
+                    }
+                }
             }
 
             if (!m_window.IsMinimized())
@@ -578,6 +590,8 @@ namespace LamaPon
                 }
                 m_graphics.EndFrame();
             }
+            // 画面効果の登録はそのフレーム限りです。最小化中やGame Viewを表示していないときに残った分を捨てます。
+            m_graphics.DiscardQueuedScreenEffects();
 
             // このフレームで確定した保存を、次のネットワーク処理より前に同期層へ渡します。
             if (m_onlineServices)

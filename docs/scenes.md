@@ -19,6 +19,14 @@ scenes.RequestLoad("scenes/stage-01.scene.json");
 scenes.RequestReload();
 ```
 
+ゲームを終了するときは`RequestQuit()`を呼びます。
+Windows向けに書き出したゲームはウィンドウを閉じ、エディターでは再生だけを止め、`LamaPonCli runtime`はセッションを`stopped`にします。
+要求はScene更新の後に処理されるため、同じフレームの残りの更新はそのまま実行されます。
+
+```cpp
+scene.Scenes().RequestQuit();
+```
+
 時間のかかるSceneは非同期読み込みを使用できます。
 ファイルI/O、JSON検証、Scene／Prefabの旧version移行、`assetManifest`に列挙された依存アセットの先読みはワーカースレッドで行い、GameObject生成だけをメインスレッドで安全に実行します。
 テクスチャ（PNG/JPG/DDS等）はWICデコード、ミップ生成、GPUテクスチャ作成までワーカースレッド側で完了させるため（D3D11デバイスのリソース生成はフリースレッド）、Scene有効化時のスパイクが小さくなります。

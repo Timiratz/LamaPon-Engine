@@ -340,6 +340,7 @@ class NativeExportToolTests(unittest.TestCase):
     def test_native_output_rejects_unimplemented_scene_manager_methods(self):
         methods = (
             "RequestLoadAsync", "RequestLoadAdditive", "IsInputBlocked",
+            "RequestQuit", "QuitRequested", "ConsumeQuitRequest",
             "LoadStatus", "PrefetchFailureCount", "PrefetchedAssetBytes",
             "PrefetchedAssetCount", "ResetTransition", "ResolveScenePath",
             "SetCurrentScenePath", "TransitionFrame",

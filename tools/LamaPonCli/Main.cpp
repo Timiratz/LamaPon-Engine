@@ -5,6 +5,7 @@
 #include "LamaPon/Editor/PackageNativeDependencies.h"
 #include "LamaPon/Scripting/GameModule.h"
 #include "LamaPon/Graphics/PngWriter.h"
+#include "LamaPon/Graphics/ShaderCompiler.h"
 #include "LamaPon/Hub/LearningJourney.h"
 #include "LamaPon/Hub/ProjectHub.h"
 #include "AnalysisCommands.h"
@@ -1256,6 +1257,17 @@ namespace
         std::filesystem::path scene;
         // outputPng: render imageの出力path。
         std::filesystem::path outputPng{ "render.png" };
+        bool imageData{};
+        bool noBloom{};
+        bool simulateRender{};
+        bool waitTextures{};
+        bool profileSimulation{};
+        bool snapshot{};
+        bool noShadows{};
+        std::optional<float> shadowBias;
+        std::optional<float> shadowNormalBias;
+        nlohmann::json pointerEvents = nlohmann::json::array();
+        nlohmann::json stateEvents = nlohmann::json::array();
         // width: 出力image幅。0ならproject設定値です。
         std::uint32_t width{};
         // height: 出力image高さ。0ならproject設定値です。
@@ -1342,6 +1354,22 @@ namespace
             value);
         // variant valueをJSONとして返します。
         return result;
+    }
+    // Some older native profiling labels are compiled in the Windows ANSI
+    // code page. Preserve UTF-8 labels and convert only invalid UTF-8 names.
+    [[nodiscard]] std::string ProfileNameToUtf8(const std::string& name)
+    {
+        if (name.empty() || !LamaPon::Utf8ToWide(name).empty())
+            return name;
+        const int count = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS,
+            name.data(), static_cast<int>(name.size()), nullptr, 0);
+        if (count <= 0)
+            return name;
+        std::wstring wide(static_cast<std::size_t>(count), L'\0');
+        if (MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, name.data(),
+            static_cast<int>(name.size()), wide.data(), count) != count)
+            return name;
+        return LamaPon::WideToUtf8(wide);
     }
     // BuildRuntimeSnapshot(scene: 対象scene, graphics: 描画・入力device, paused: pause状態): runtime観測値をJSON化します。
     [[nodiscard]] nlohmann::json BuildRuntimeSnapshot(
@@ -1563,7 +1591,7 @@ namespace
             {
                 // entry: profile responseへ書き出すsample。
                 auto entry = nlohmann::json{
-                    { "name", sample.name },
+                    { "name", ProfileNameToUtf8(sample.name) },
                     { "milliseconds", sample.milliseconds },
                     { "calls", sample.callCount },
                     { "depth", sample.depth },
@@ -1991,6 +2019,81 @@ namespace
         frames = std::max(
             frames,
             RuntimeInputFrames(command));
+    }
+    // ApplyRuntimePointer(command: pointer command, pointer: 仮想マウス, width/height: 画面の画素数): 座標・ボタン・ホイールを更新します。
+    void ApplyRuntimePointer(
+        const nlohmann::json& command,
+        LamaPon::InputPointerState& pointer,
+        const std::uint32_t width,
+        const std::uint32_t height)
+    {
+        // 座標はx・yをそろえて指定し、省略時は直前の位置を保ちます。
+        if (command.contains("x") != command.contains("y"))
+        {
+            throw std::invalid_argument(
+                "pointer requires both x and y.");
+        }
+        if (command.contains("x"))
+        {
+            if (!command.at("x").is_number()
+                || !command.at("y").is_number())
+            {
+                throw std::invalid_argument(
+                    "pointer x and y must be numbers.");
+            }
+            // 画面左上を原点とする画素座標
+            const double x = command.at("x").get<double>();
+            const double y = command.at("y").get<double>();
+            if (!std::isfinite(x) || !std::isfinite(y))
+            {
+                throw std::invalid_argument(
+                    "pointer x and y must be finite.");
+            }
+            pointer.position = {
+                static_cast<float>(x),
+                static_cast<float>(y) };
+            pointer.valid = x >= 0.0 && y >= 0.0
+                && x < static_cast<double>(width)
+                && y < static_cast<double>(height);
+        }
+        if (command.contains("valid"))
+        {
+            if (!command.at("valid").is_boolean())
+            {
+                throw std::invalid_argument(
+                    "pointer valid must be a boolean.");
+            }
+            pointer.valid = command.at("valid").get<bool>();
+        }
+        // 押下状態を指定できるボタン名
+        constexpr std::array<const char*, 3> buttons{
+            "left", "right", "middle" };
+        for (std::size_t index = 0; index < buttons.size(); ++index)
+        {
+            if (!command.contains(buttons[index]))
+            {
+                continue;
+            }
+            if (!command.at(buttons[index]).is_boolean())
+            {
+                throw std::invalid_argument(
+                    std::string("pointer ") + buttons[index]
+                    + " must be a boolean.");
+            }
+            pointer.buttons[index].down =
+                command.at(buttons[index]).get<bool>();
+        }
+        if (command.contains("wheel"))
+        {
+            if (!command.at("wheel").is_number()
+                || !std::isfinite(command.at("wheel").get<double>()))
+            {
+                throw std::invalid_argument(
+                    "pointer wheel must be a finite number.");
+            }
+            // 次のframeだけ届くホイール量
+            pointer.wheel += command.at("wheel").get<float>();
+        }
     }
     // RuntimeScreenshotPath(directory: session directory, command: screenshot command, sequence: screenshot番号): session内のPNG pathを返します。
     [[nodiscard]] std::filesystem::path RuntimeScreenshotPath(
@@ -2550,6 +2653,10 @@ namespace
         std::uint32_t inputFrames{};
         // inputSnapshot: 今frameへ適用するinput状態。
         LamaPon::InputSnapshot inputSnapshot;
+        // virtualPointer: pointer commandで操作する仮想マウス。
+        LamaPon::InputPointerState virtualPointer{};
+        // pointerScripted: pointer commandを受けたsessionか。
+        bool pointerScripted{};
         // screenshotPath: 次のrender結果を書き出すpath。
         std::filesystem::path screenshotPath;
         // frameNumber: runtime loop開始後のframe通番。
@@ -2679,6 +2786,16 @@ namespace
                                 state["lastCommandError"] = inputError;
                             }
                         }
+                        // pointer commandで仮想マウスを更新します。
+                        else if (operation == "pointer")
+                        {
+                            ApplyRuntimePointer(
+                                command,
+                                virtualPointer,
+                                graphics.Width(),
+                                graphics.Height());
+                            pointerScripted = true;
+                        }
                         // timescale commandを処理します。
                         else if (operation == "timescale")
                         {
@@ -2791,10 +2908,12 @@ namespace
             LamaPon::Time::Detail::AdvanceFrame(
                 timing.simulationDeltaSeconds);
             LamaPon::Profiler::Instance().BeginFrame();
+            // frameSnapshot: 今frameへ渡すinput状態（input frameがなければ空）。
+            LamaPon::InputSnapshot frameSnapshot;
             // inputFramesが残る間はsnapshot inputを維持します。
             if (inputFrames > 0)
             {
-                graphics.Input().UpdateFromSnapshot(inputSnapshot);
+                frameSnapshot = inputSnapshot;
                 --inputFrames;
                 // 最後のinput frame後にkey/button状態を消します。
                 if (inputFrames == 0)
@@ -2803,11 +2922,42 @@ namespace
                     inputSnapshot.values.clear();
                 }
             }
-            // input frameがなければ空snapshotを適用します。
-            else
+            // 決定的な実行とpointer commandを使う実行では、画面上の実マウスを読まず仮想マウスを渡します。
+            // 実マウスのボタンは画面全体から読むため、そのままでは操作中の人のクリックがテストへ混ざります。
+            if (deterministic || pointerScripted)
             {
-                graphics.Input().UpdateFromSnapshot({});
+                // 前frameに渡したポインター状態
+                const auto& previousPointer = graphics.Input().Pointer();
+                virtualPointer.delta =
+                    previousPointer.valid && virtualPointer.valid
+                        ? DirectX::XMFLOAT2{
+                            virtualPointer.position.x - previousPointer.position.x,
+                            virtualPointer.position.y - previousPointer.position.y }
+                        : DirectX::XMFLOAT2{};
+                graphics.Input().SetPointerOverride(virtualPointer);
+                // マウスボタンを割り当てたActionにも同じ押下を届けます。
+                constexpr std::array<LamaPon::InputControl, 3> mouseControls{
+                    LamaPon::InputControl::MouseLeft,
+                    LamaPon::InputControl::MouseRight,
+                    LamaPon::InputControl::MouseMiddle };
+                for (std::size_t index = 0; index < mouseControls.size(); ++index)
+                {
+                    if (virtualPointer.buttons[index].down)
+                    {
+                        frameSnapshot.Set(mouseControls[index], 1.0f);
+                    }
+                }
+                if (virtualPointer.wheel > 0.0f)
+                {
+                    frameSnapshot.Set(LamaPon::InputControl::MouseWheelUp, 1.0f);
+                }
+                if (virtualPointer.wheel < 0.0f)
+                {
+                    frameSnapshot.Set(LamaPon::InputControl::MouseWheelDown, 1.0f);
+                }
+                virtualPointer.wheel = 0.0f;
             }
+            graphics.Input().UpdateFromSnapshot(frameSnapshot);
             // simulate: scene updateを進めるframeか。
             const bool simulate = !paused || stepRequested;
             stepRequested = false;
@@ -2815,6 +2965,18 @@ namespace
             if (simulate)
             {
                 scene.Update(LamaPon::Time::DeltaTime());
+            }
+            // SceneManager::RequestQuit: ゲームが終了を要求したら最終stateを保存して終了します。
+            if (scene.Scenes().ConsumeQuitRequest())
+            {
+                state["status"] = "stopped";
+                state["message"] = "Quit requested by the game";
+                state["quitRequested"] = true;
+                state["replayIndex"] = replayIndex;
+                state["replayComplete"] =
+                    replayIndex >= replayCommands.size();
+                writeState();
+                break;
             }
             // Game Module hot reloadはwall clockで監視します。
             gameModule.PollHotReload(timing.wallDeltaSeconds);
@@ -5168,6 +5330,14 @@ namespace
     // RunRender(options: render settings): sceneを描画しimage・log・problem reportを出力します。
     [[nodiscard]] int RunRender(const RenderOptions& options)
     {
+        if ((options.shadowBias && (!std::isfinite(*options.shadowBias) || *options.shadowBias < 0.0f || *options.shadowBias > 0.02f))
+            || (options.shadowNormalBias && (!std::isfinite(*options.shadowNormalBias) || *options.shadowNormalBias < 0.0f || *options.shadowNormalBias > 0.05f)))
+            throw std::invalid_argument("Shadow bias must be 0..0.02 and normal bias must be 0..0.05.");
+        if (options.imageData)
+        {
+            // 標準出力での検証ではシェーダーのディスクキャッシュを作らない。
+            LamaPon::SetShaderCacheEnabled(false);
+        }
         if (!std::isfinite(options.simulateSeconds))
         {
             throw std::invalid_argument(
@@ -5176,6 +5346,79 @@ namespace
         const double maximumStepCount =
             static_cast<double>(
                 std::numeric_limits<std::uint32_t>::max());
+        if (!options.pointerEvents.is_array() || options.pointerEvents.size() > 10000)
+        {
+            throw std::invalid_argument("--pointer requires a JSON array of at most 10000 events.");
+        }
+        double lastPointerTime = -1.0;
+        std::array<double, 3> lastButtonFrame{ -1.0, -1.0, -1.0 };
+        for (const auto& event : options.pointerEvents)
+        {
+            if (!event.is_object() || !event.contains("at") || !event["at"].is_number())
+                throw std::invalid_argument("Each pointer event needs a numeric 'at' time.");
+            for (const auto& [key, value] : event.items())
+            {
+                if (key != "at" && key != "x" && key != "y" && key != "valid"
+                    && key != "left" && key != "right" && key != "middle" && key != "wheel")
+                    throw std::invalid_argument("Unknown pointer event field: " + key);
+                if ((key == "left" || key == "right" || key == "middle" || key == "valid")
+                    && !value.is_boolean())
+                    throw std::invalid_argument("Pointer button and valid fields must be boolean.");
+                if ((key == "x" || key == "y" || key == "wheel")
+                    && (!value.is_number() || !std::isfinite(value.get<double>())
+                        || std::abs(value.get<double>()) > std::numeric_limits<float>::max()))
+                    throw std::invalid_argument("Pointer coordinates and wheel must be finite numbers.");
+            }
+            if (event.contains("x") != event.contains("y"))
+                throw std::invalid_argument("Pointer x and y must be supplied together.");
+            const double at = event["at"].get<double>();
+            if (!std::isfinite(at) || at < 0.0 || at < lastPointerTime
+                || at * 60.0 >= maximumStepCount - 16.0)
+                throw std::invalid_argument("Pointer event times must be finite, nonnegative and ordered.");
+            const double frame = std::ceil(at * 60.0 - 1e-9);
+            constexpr std::array<const char*, 3> buttons{ "left", "right", "middle" };
+            for (std::size_t i = 0; i < buttons.size(); ++i)
+            {
+                if (event.contains(buttons[i]))
+                {
+                    if (lastButtonFrame[i] == frame)
+                        throw std::invalid_argument("Changes to the same pointer button must be at least one frame apart.");
+                    lastButtonFrame[i] = frame;
+                }
+            }
+            lastPointerTime = at;
+        }
+        if (!options.stateEvents.is_array() || options.stateEvents.size() > 10000)
+            throw std::invalid_argument("--state-events requires a JSON array of at most 10000 events.");
+        double lastStateTime = -1.0;
+        std::unordered_map<std::string, double> lastStateFrame;
+        for (const auto& event : options.stateEvents)
+        {
+            if (!event.is_object() || !event.contains("at") || !event["at"].is_number()
+                || !event.contains("key") || !event["key"].is_string()
+                || event["key"].get<std::string>().empty() || !event.contains("value"))
+                throw std::invalid_argument("Each state event needs 'at', a nonempty string 'key' and 'value'.");
+            for (const auto& [key, value] : event.items())
+                if (key != "at" && key != "key" && key != "value")
+                    throw std::invalid_argument("Unknown state event field: " + key);
+            const auto& value = event["value"];
+            if (!(value.is_null() || value.is_boolean() || value.is_string() || value.is_number())
+                || (value.is_number_float() && !std::isfinite(value.get<double>()))
+                || (value.is_number_unsigned() && value.get<std::uint64_t>()
+                    > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
+                throw std::invalid_argument("State event values must be finite scalar values.");
+            const double at = event["at"].get<double>();
+            if (!std::isfinite(at) || at < 0.0 || at < lastStateTime
+                || at * 60.0 >= maximumStepCount - 16.0)
+                throw std::invalid_argument("State event times must be finite, nonnegative and ordered.");
+            const double frame = std::ceil(at * 60.0 - 1e-9);
+            const auto key = event["key"].get<std::string>();
+            if (const auto found = lastStateFrame.find(key);
+                found != lastStateFrame.end() && found->second == frame)
+                throw std::invalid_argument("Changes to the same state key must be at least one frame apart.");
+            lastStateFrame[key] = frame;
+            lastStateTime = at;
+        }
         // requestedSteps: 秒数から換算した安全性確認前のupdate回数。
         const double requestedSteps =
             std::max(options.simulateSeconds, 0.0) * 60.0;
@@ -5347,6 +5590,25 @@ namespace
                     ? "The scene did not finish loading."
                     : scene.Scenes().LastError());
         }
+        if (options.noBloom)
+        {
+            auto bloom = scene.Bloom();
+            bloom.enabled = false;
+            scene.SetBloomSettings(bloom);
+        }
+        if (options.noShadows || options.shadowBias || options.shadowNormalBias)
+        {
+            for (const auto& object : scene.GameObjects())
+            {
+                if (object == nullptr) continue;
+                if (auto* light = object->GetComponent<LamaPon::DirectionalLightComponent>())
+                {
+                    if (options.noShadows) light->SetCastsShadows(false);
+                    if (options.shadowBias) light->SetShadowBias(*options.shadowBias);
+                    if (options.shadowNormalBias) light->SetShadowNormalBias(*options.shadowNormalBias);
+                }
+            }
+        }
         // main cameraがsceneにあるか確認します。
         if (scene.MainCamera() == nullptr)
         {
@@ -5447,12 +5709,12 @@ namespace
         // steps: simulateSecondsから算出したupdate回数。
         auto steps = static_cast<std::uint32_t>(requestedSteps);
         // simulate未指定なら入力終了後までsimulationを延長します。
-        if (!resolvedInputs.empty()
+        if ((!resolvedInputs.empty() || !options.pointerEvents.empty() || !options.stateEvents.empty())
             && options.simulateSeconds <= 0.0)
         {
             // needed: input終了後の余韻を含めた最低update回数。
             const double requestedInputSteps =
-                (inputEnd + 0.25) * 60.0;
+                (std::max({ inputEnd, lastPointerTime, lastStateTime, 0.0 }) + 0.25) * 60.0;
             if (!std::isfinite(requestedInputSteps)
                 || requestedInputSteps > maximumStepCount)
             {
@@ -5468,6 +5730,19 @@ namespace
         {
             steps = 1u;
         }
+        if (options.simulateSeconds > 0.0 && lastPointerTime >= static_cast<double>(steps) / 60.0)
+            throw std::invalid_argument("--pointer event occurs after the simulated interval.");
+        if (options.simulateSeconds > 0.0 && lastStateTime >= static_cast<double>(steps) / 60.0)
+            throw std::invalid_argument("--state-events event occurs after the simulated interval.");
+        LamaPon::InputPointerState virtualPointer{};
+        std::size_t nextPointerEvent{};
+        std::size_t nextStateEvent{};
+        nlohmann::json unusedRuntimeState = nlohmann::json::object();
+        // Profiling is opt-in and stays in memory. The captured warmup image is
+        // excluded so GPU readback does not distort ordinary simulation frames.
+        auto& renderProfiler = LamaPon::Profiler::Instance();
+        if (options.profileSimulation)
+            renderProfiler.Clear();
         // 必要なsimulation frameだけsceneを更新します。
         if (steps > 0u)
         {
@@ -5480,13 +5755,36 @@ namespace
                 ++index)
             {
                 // 押下時間帯をsnapshotへ反映し、Action遷移を再現します。
-                if (!resolvedInputs.empty())
                 {
                     // now: 現在のsimulation時刻。
                     const double now =
                         static_cast<double>(index) / 60.0;
                     // snapshot: 現在押下中のControl状態。
                     LamaPon::InputSnapshot snapshot;
+                    const auto previousPosition = virtualPointer.position;
+                    const bool previousValid = virtualPointer.valid;
+                    virtualPointer.wheel = 0.0f;
+                    while (nextPointerEvent < options.pointerEvents.size()
+                        && options.pointerEvents[nextPointerEvent]["at"].get<double>() <= now + 1e-9)
+                    {
+                        const auto& event = options.pointerEvents[nextPointerEvent++];
+                        if (event.contains("x"))
+                        {
+                            const double x = event["x"].get<double>();
+                            const double y = event["y"].get<double>();
+                            virtualPointer.position = { static_cast<float>(x), static_cast<float>(y) };
+                            virtualPointer.valid = x >= 0.0 && y >= 0.0 && x < width && y < height;
+                        }
+                        if (event.contains("valid")) virtualPointer.valid = event["valid"].get<bool>();
+                        constexpr std::array<const char*, 3> keys{ "left", "right", "middle" };
+                        for (std::size_t i = 0; i < keys.size(); ++i)
+                            if (event.contains(keys[i])) virtualPointer.buttons[i].down = event[keys[i]].get<bool>();
+                        if (event.contains("wheel")) virtualPointer.wheel += event["wheel"].get<float>();
+                    }
+                    virtualPointer.delta = previousValid && virtualPointer.valid
+                        ? DirectX::XMFLOAT2{ virtualPointer.position.x - previousPosition.x,
+                            virtualPointer.position.y - previousPosition.y }
+                        : DirectX::XMFLOAT2{};
                     // resolved: 適用時刻を確認するinput event。
                     for (const auto& resolved : resolvedInputs)
                     {
@@ -5504,10 +5802,45 @@ namespace
                             snapshot.Set(control, 1.0f);
                         }
                     }
+                    constexpr std::array<LamaPon::InputControl, 3> mouseControls{
+                        LamaPon::InputControl::MouseLeft, LamaPon::InputControl::MouseRight,
+                        LamaPon::InputControl::MouseMiddle };
+                    for (std::size_t i = 0; i < mouseControls.size(); ++i)
+                        if (virtualPointer.buttons[i].down) snapshot.Set(mouseControls[i], 1.0f);
+                    if (virtualPointer.wheel > 0.0f) snapshot.Set(LamaPon::InputControl::MouseWheelUp, 1.0f);
+                    if (virtualPointer.wheel < 0.0f) snapshot.Set(LamaPon::InputControl::MouseWheelDown, 1.0f);
+                    graphics.Input().SetPointerOverride(virtualPointer);
                     graphics.Input().UpdateFromSnapshot(
                         snapshot);
                 }
-                scene.Update(step);
+                const double now = static_cast<double>(index) / 60.0;
+                while (nextStateEvent < options.stateEvents.size()
+                    && options.stateEvents[nextStateEvent]["at"].get<double>() <= now + 1e-9)
+                {
+                    ApplyRuntimeObjectCommand("set-state", options.stateEvents[nextStateEvent++],
+                        scene, graphics, gameModule, unusedRuntimeState);
+                }
+                if (options.profileSimulation)
+                    renderProfiler.BeginFrame();
+                {
+                    std::optional<LamaPon::ProfileScope> scope;
+                    if (options.profileSimulation)
+                        scope.emplace("CLI.Update");
+                    LamaPon::Time::Detail::AdvanceFrame(step);
+                    scene.Update(LamaPon::Time::DeltaTime());
+                }
+                if (options.simulateRender)
+                {
+                    std::optional<LamaPon::ProfileScope> scope;
+                    if (options.profileSimulation)
+                        scope.emplace("CLI.Render");
+                    const float clear[]{ 0.025f, 0.035f, 0.055f, 1.0f };
+                    graphics.BeginFrame(clear);
+                    scene.RenderGameFrame(clear);
+                    graphics.EndFrame();
+                }
+                if (options.profileSimulation)
+                    renderProfiler.EndFrame();
             }
         }
         // clearColor: render targetを消去するRGBA値。
@@ -5522,23 +5855,31 @@ namespace
         // previousPresentation: 前回EndFrame完了時刻。
         auto previousPresentation =
             std::chrono::steady_clock::now();
-        // frame: render loopの現在frame index。
-        for (std::uint32_t frame = 0;
-            frame < std::max(options.frames, 1u);
-            ++frame)
+        // Texture streaming can require more frames than the requested temporal warmup.
+        // The optional wait is bounded so a broken upload cannot hang an unattended render.
+        const auto requestedFrames = std::max(options.frames, 1u);
+        constexpr std::uint32_t maxTextureWaitFrames = 120u;
+        std::uint32_t renderedFrames = 0;
+        std::size_t pendingTextureUploads = 0;
+        for (;;)
         {
             // frameStart: 現frameの描画開始時刻。
             const auto frameStart =
                 std::chrono::steady_clock::now();
             // フォールバック描画数は撮影フレームだけを計測します。
-            if (frame + 1 >= std::max(options.frames, 1u))
+            if (renderedFrames + 1 >= requestedFrames)
             {
                 graphics.ResetShaderFallbackDraws();
             }
             graphics.BeginFrame(clearColor);
             scene.RenderGameFrame(clearColor);
+            ++renderedFrames;
+            pendingTextureUploads = graphics.Assets().PendingTextureUploadCount();
+            const bool finalFrame = renderedFrames >= requestedFrames
+                && (!options.waitTextures || pendingTextureUploads == 0
+                    || renderedFrames - requestedFrames >= maxTextureWaitFrames);
             // 撮影フレームだけ画像を取得します。
-            if (frame + 1 >= std::max(options.frames, 1u))
+            if (finalFrame)
             {
                 pixels = graphics.CaptureBackBuffer(
                     capturedWidth,
@@ -5555,29 +5896,56 @@ namespace
                     presentation - frameStart).count());
             previousPresentation = presentation;
             // 次frameのScriptへ提示済みframe統計を渡します。
-            if (frame + 1 < std::max(options.frames, 1u))
+            if (!finalFrame)
             {
+                virtualPointer.wheel = 0.0f;
+                virtualPointer.delta = {};
+                LamaPon::InputSnapshot snapshot;
+                constexpr std::array<LamaPon::InputControl, 3> mouseControls{
+                    LamaPon::InputControl::MouseLeft, LamaPon::InputControl::MouseRight,
+                    LamaPon::InputControl::MouseMiddle };
+                for (std::size_t i = 0; i < mouseControls.size(); ++i)
+                    if (virtualPointer.buttons[i].down) snapshot.Set(mouseControls[i], 1.0f);
+                graphics.Input().SetPointerOverride(virtualPointer);
+                graphics.Input().UpdateFromSnapshot(snapshot);
                 LamaPon::Time::Detail::AdvanceFrame(0.0f);
                 scene.Update(0.0f);
             }
+            else
+                break;
         }
+        if (options.waitTextures && pendingTextureUploads != 0)
+            throw std::runtime_error("Texture uploads did not finish within the render frame limit.");
         // outputPng: screenshotのabsolute output path。
-        const auto outputPng =
+        const auto outputPng = options.imageData ? std::filesystem::path{} :
             std::filesystem::absolute(options.outputPng);
+        if (!options.imageData)
         {
             // error: screenshot出力directory作成時のfilesystem error。
             std::error_code error;
             std::filesystem::create_directories(
                 outputPng.parent_path(),
                 error);
+            LamaPon::SavePng(outputPng, capturedWidth, capturedHeight, pixels);
+            Progress("png: " + LamaPon::PathToUtf8(outputPng));
         }
-        LamaPon::SavePng(
-            outputPng,
-            capturedWidth,
-            capturedHeight,
-            pixels);
-        Progress(
-            "png: " + LamaPon::PathToUtf8(outputPng));
+        std::string rgbaBase64;
+        if (options.imageData)
+        {
+            constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            rgbaBase64.reserve((pixels.size() + 2) / 3 * 4);
+            for (std::size_t i = 0; i < pixels.size(); i += 3)
+            {
+                const auto remaining = pixels.size() - i;
+                const std::uint32_t value = (std::uint32_t(pixels[i]) << 16)
+                    | (remaining > 1 ? std::uint32_t(pixels[i + 1]) << 8 : 0)
+                    | (remaining > 2 ? std::uint32_t(pixels[i + 2]) : 0);
+                rgbaBase64.push_back(alphabet[(value >> 18) & 63]);
+                rgbaBase64.push_back(alphabet[(value >> 12) & 63]);
+                rgbaBase64.push_back(remaining > 1 ? alphabet[(value >> 6) & 63] : '=');
+                rgbaBase64.push_back(remaining > 2 ? alphabet[value & 63] : '=');
+            }
+        }
         // summary: capture画像から算出したcolor統計。
         const auto summary = Summarize(
             capturedWidth,
@@ -5595,15 +5963,20 @@ namespace
         // report.gameModule: Script実行可否とDLL診断情報。
         // report.shaderFallbackDraws: 撮影frameのfallback shader描画数。
         // report.problems: 描画で検出したscene問題。
-        const nlohmann::json report{
+        nlohmann::json report{
             { "ok", true },
             { "command", "render" },
             { "project",
                 LamaPon::PathToUtf8(projectRoot) },
             { "scene", LamaPon::PathToUtf8(scenePath) },
-            { "frames", std::max(options.frames, 1u) },
+            { "frames", renderedFrames },
+            { "textureUploadsPending", pendingTextureUploads },
+            { "waitedForTextures", options.waitTextures },
             { "simulatedSeconds",
                 static_cast<double>(steps) / 60.0 },
+            { "simulationRendered", options.simulateRender },
+            { "pointerEvents", options.pointerEvents },
+            { "stateEvents", options.stateEvents },
             { "gameModule", {
                 { "loaded", gameModuleLoaded },
                 { "sceneHasScripts", sceneHasScripts },
@@ -5631,6 +6004,7 @@ namespace
                     LamaPon::PathToUtf8(outputPng) },
                 { "width", capturedWidth },
                 { "height", capturedHeight },
+                { "rgbaBase64", std::move(rgbaBase64) },
                 { "meanColor", {
                     summary.meanRed,
                     summary.meanGreen,
@@ -5647,6 +6021,64 @@ namespace
             { "warningCount", warningCount },
             { "logs", std::move(logs) },
         };
+        if (options.profileSimulation)
+        {
+            const auto frames = renderProfiler.Snapshot();
+            std::vector<double> durations;
+            durations.reserve(frames.size());
+            double total = 0.0;
+            struct ScopeTotals final
+            {
+                double milliseconds{};
+                std::uint64_t calls{};
+            };
+            std::unordered_map<std::string, ScopeTotals> scopeTotals;
+            for (const auto& frame : frames)
+            {
+                durations.push_back(frame.milliseconds);
+                total += frame.milliseconds;
+                for (const auto& sample : frame.samples)
+                {
+                    auto& scope = scopeTotals[ProfileNameToUtf8(sample.name)];
+                    scope.milliseconds += sample.milliseconds;
+                    scope.calls += sample.callCount;
+                }
+            }
+            std::ranges::sort(durations);
+            const auto percentile = [&](const double fraction) {
+                if (durations.empty())
+                    return 0.0;
+                const auto index = static_cast<std::size_t>(
+                    std::ceil(fraction * durations.size())) - 1;
+                return durations[std::min(index, durations.size() - 1)];
+            };
+            report["simulationProfile"] = {
+                { "totalFrames", steps },
+                { "retainedFrames", frames.size() },
+                { "includesRendering", options.simulateRender },
+                { "meanMilliseconds", durations.empty() ? 0.0 : total / durations.size() },
+                { "medianMilliseconds", percentile(0.5) },
+                { "p95Milliseconds", percentile(0.95) },
+                { "maxMilliseconds", durations.empty() ? 0.0 : durations.back() }
+            };
+            auto scopes = nlohmann::json::array();
+            for (const auto& [name, scope] : scopeTotals)
+                scopes.push_back({
+                    { "name", name },
+                    { "calls", scope.calls },
+                    { "meanMillisecondsPerFrame", frames.empty()
+                        ? 0.0 : scope.milliseconds / frames.size() }
+                });
+            std::sort(scopes.begin(), scopes.end(), [](const auto& a, const auto& b) {
+                return a["meanMillisecondsPerFrame"].template get<double>()
+                    > b["meanMillisecondsPerFrame"].template get<double>();
+            });
+            report["simulationProfile"]["scopes"] = std::move(scopes);
+        }
+        if (options.snapshot)
+        {
+            report["runtime"] = BuildRuntimeSnapshot(scene, graphics, false);
+        }
         // 不正UTF-8を置換し、stdoutのJSON契約を保ちます。
         std::cout
             << report.dump(
@@ -6257,8 +6689,22 @@ namespace
         // installedEngineRoot: 実行中CLIのdirectory。
         const auto installedEngineRoot =
             LamaPon::ExecutableDirectory();
-        // CLI隣にbuild filesがあればinstalled engineを使います。
-        if (std::filesystem::is_regular_file(
+        // An executable inside the source checkout is a development build.
+        // Its adjacent SDK staging area may contain old headers, so use the
+        // source headers with that executable's runtime library instead.
+        std::error_code relativeError;
+        const auto relativeExecutable = std::filesystem::relative(
+            installedEngineRoot, engineRoot, relativeError);
+        const bool sourceBuild = !relativeError
+            && !relativeExecutable.empty()
+            && relativeExecutable != L"."
+            && !relativeExecutable.is_absolute()
+            && *relativeExecutable.begin() != L".."
+            && std::filesystem::is_regular_file(engineRoot / L"CMakeLists.txt")
+            && std::filesystem::is_regular_file(
+                engineRoot / L"tools" / L"ProjectGameModule" / L"CMakeLists.txt");
+        // A separately installed CLI uses the SDK installed beside it.
+        if (!sourceBuild && std::filesystem::is_regular_file(
                 installedEngineRoot
                     / L"tools"
                     / L"ProjectGameModule"
@@ -6683,6 +7129,16 @@ namespace
             " the project's startup scene)\n"
             "  --out <file.png>  output image (default:"
             " render.png)\n"
+            "  --image-data      include RGBA pixels in JSON without writing an image or shader cache\n"
+            "  --no-bloom        disable bloom for render comparison\n"
+            "  --no-shadows      disable directional shadows for comparison\n"
+            "  --shadow-bias <n> override directional depth bias (0..0.02)\n"
+            "  --shadow-normal-bias <n> override directional normal bias (0..0.05)\n"
+            "  --pointer <json>  virtual pointer events (time in seconds; pixels)\n"
+            "  --simulate-render render every simulation frame for faithful interaction\n"
+            "  --profile-simulation report CPU frame timing for the last 240 simulation frames\n"
+            "  --state-events <JSON> set in-memory game state at specified simulation times\n"
+            "  --snapshot        include scene objects and runtime state in JSON\n"
             "  --width <n>       override the resolution\n"
             "  --height <n>\n"
             "  --frames <n>      frames to render before"
@@ -8104,6 +8560,50 @@ int wmain(const int argumentCount, wchar_t** arguments)
                 else if (argument == L"--out")
                 {
                     options.outputPng = next();
+                }
+                else if (argument == L"--image-data")
+                {
+                    options.imageData = true;
+                }
+                else if (argument == L"--no-bloom")
+                {
+                    options.noBloom = true;
+                }
+                else if (argument == L"--no-shadows")
+                {
+                    options.noShadows = true;
+                }
+                else if (argument == L"--shadow-bias")
+                {
+                    options.shadowBias = ParseCliNumber<float>(next(), "--shadow-bias");
+                }
+                else if (argument == L"--shadow-normal-bias")
+                {
+                    options.shadowNormalBias = ParseCliNumber<float>(next(), "--shadow-normal-bias");
+                }
+                else if (argument == L"--pointer")
+                {
+                    options.pointerEvents = nlohmann::json::parse(LamaPon::WideToUtf8(next()));
+                }
+                else if (argument == L"--state-events")
+                {
+                    options.stateEvents = nlohmann::json::parse(LamaPon::WideToUtf8(next()));
+                }
+                else if (argument == L"--simulate-render")
+                {
+                    options.simulateRender = true;
+                }
+                else if (argument == L"--wait-textures")
+                {
+                    options.waitTextures = true;
+                }
+                else if (argument == L"--profile-simulation")
+                {
+                    options.profileSimulation = true;
+                }
+                else if (argument == L"--snapshot")
+                {
+                    options.snapshot = true;
                 }
                 // --width optionを取り込みます。
                 else if (argument == L"--width")

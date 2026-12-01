@@ -633,6 +633,7 @@ roleと専用頂点Shaderを書けば、ボーン変形を含む頂点処理そ�
 
 画面全体を入力テクスチャとして受け取る任意のHLSLを、3D合成へ差し込めます。
 C++から**毎フレーム**`QueueScreenEffect`を呼びます（登録はそのフレーム限りなので、Updateで呼び続けます）。
+書き出したゲーム、エディターのGame View、`LamaPonCli render`／`runtime`のどれでも同じ地点に適用されます。適用されずに残った登録（最小化中やGame Viewを閉じているときなど）は、フレームの終わりに破棄されます。
 
 ```cpp
 void Update(float deltaTime) override

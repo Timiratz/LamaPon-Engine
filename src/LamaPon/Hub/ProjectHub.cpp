@@ -657,45 +657,121 @@ namespace
         }
     }
 
-    // Hub設定を読み、解析・形式の不一致は空の設定へ戻す。
-    Json LoadSettingsDocument()
+    // The lock file lives beside the shared settings, including across Windows sessions.
+    class SettingsLock final
     {
-        // 処理対象の保存パス
-        const auto path = LamaPon::Hub::SettingsPath();
-        if (std::filesystem::is_regular_file(path))
+    public:
+        SettingsLock()
         {
-            try
+            const auto directory = LamaPon::Hub::SettingsPath().parent_path();
+            std::filesystem::create_directories(directory);
+            m_file = CreateFileW((directory / L"hub.lock").c_str(),
+                GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            OVERLAPPED offset{};
+            if (m_file == INVALID_HANDLE_VALUE)
+                throw std::runtime_error("Could not open the Hub settings lock.");
+            if (!LockFileEx(m_file, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &offset))
             {
-                // Hub設定の入力
-                std::ifstream input(path, std::ios::binary);
-                // Hub設定のJSON
-                Json document;
-                // Hub設定のJSON
-                input >> document;
-                if (document.is_object()
-                    && document.value("format", std::string{})
-                        == "LamaPonHub"
-                    && document.value("version", 0) == 1)
-                {
-                    return document;
-                }
-            }
-            catch (const std::exception&)
-            {
+                CloseHandle(m_file);
+                throw std::runtime_error("Could not lock the Hub settings.");
             }
         }
-        return Json{
-            { "format", "LamaPonHub" },
-            { "version", 1 }
-        };
+        ~SettingsLock() { CloseHandle(m_file); }
+        SettingsLock(const SettingsLock&) = delete;
+        SettingsLock& operator=(const SettingsLock&) = delete;
+    private:
+        HANDLE m_file{ INVALID_HANDLE_VALUE };
+    };
+
+    Json ReadSettings(const std::filesystem::path& path)
+    {
+        std::ifstream input(path, std::ios::binary);
+        Json document;
+        input >> document;
+        if (!document.is_object() || document.value("format", std::string{}) != "LamaPonHub"
+            || document.value("version", 0) != 1)
+            throw std::runtime_error("Invalid Hub settings: " + LamaPon::PathToUtf8(path));
+        return document;
+    }
+
+    void WriteSettings(const Json& document)
+    {
+        const auto path = LamaPon::Hub::SettingsPath();
+        const auto staging = path.parent_path() / L"hub.json.new";
+        std::ofstream output(staging, std::ios::binary | std::ios::trunc);
+        output << document.dump(2) << '\n';
+        output.close();
+        if (!output || !MoveFileExW(staging.c_str(), path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("Could not save the shared Hub settings.");
+    }
+
+    // File identity distinguishes the desktop and packaged views of the same AppData path.
+    std::string LegacyStoreId(const std::filesystem::path& path)
+    {
+        const auto file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return {};
+        BY_HANDLE_FILE_INFORMATION info{};
+        const auto ok = GetFileInformationByHandle(file, &info);
+        CloseHandle(file);
+        if (!ok) throw std::runtime_error("Could not identify the old Hub settings.");
+        return std::to_string(info.dwVolumeSerialNumber) + "-" +
+            std::to_string(info.nFileIndexHigh) + "-" + std::to_string(info.nFileIndexLow);
+    }
+
+    // Callers hold SettingsLock while migrating or changing the shared document.
+    Json LoadSettingsDocument()
+    {
+        const auto path = LamaPon::Hub::SettingsPath();
+        Json shared = std::filesystem::exists(path) ? ReadSettings(path)
+            : Json{{"format", "LamaPonHub"}, {"version", 1}};
+        const auto legacy = KnownFolder(FOLDERID_LocalAppData) / L"LamaPon" / L"hub.json";
+        const auto id = LegacyStoreId(legacy);
+        if (id.empty() || (shared.contains("importedStores") && shared.at("importedStores").contains(id)))
+            return shared;
+
+        Json old;
+        try
+        {
+            old = ReadSettings(legacy);
+        }
+        catch (const std::exception&)
+        {
+            // An unreadable legacy store must not prevent access to the shared one.
+            return shared;
+        }
+        for (const auto& [key, value] : old.items())
+            if (key != "recentProjects" && !shared.contains(key)) shared[key] = value;
+        auto& projects = shared["recentProjects"];
+        if (projects.is_null()) projects = Json::array();
+        std::vector<std::wstring> keys;
+        for (const auto& value : projects)
+            if (value.is_string()) keys.push_back(ComparisonKey(LamaPon::PathFromUtf8(value.get<std::string>())));
+        for (const auto& value : old.value("recentProjects", Json::array()))
+        {
+            if (!value.is_string() || projects.size() >= MaximumRecentProjects) continue;
+            const auto key = ComparisonKey(LamaPon::PathFromUtf8(value.get<std::string>()));
+            if (shared.contains("excludedFromImport") &&
+                shared.at("excludedFromImport").contains(LamaPon::WideToUtf8(key))) continue;
+            if (std::find(keys.begin(), keys.end(), key) == keys.end())
+            {
+                keys.push_back(key);
+                projects.push_back(value);
+            }
+        }
+        shared["importedStores"][id] = true;
+        WriteSettings(shared);
+        return shared;
     }
 
     // 他のHub設定キーを保って最近の一覧を保存する(paths: 登録順のルート一覧)。
     void SaveRecentPaths(
+        Json& document,
         const std::vector<std::filesystem::path>& paths)
     {
-        // Hub設定のJSON
-        auto document = LoadSettingsDocument();
         document["recentProjects"] = Json::array();
         // 処理対象の保存パス
         for (const auto& path : paths)
@@ -703,14 +779,12 @@ namespace
             document["recentProjects"].push_back(
                 LamaPon::PathToUtf8(path));
         }
-        WriteJson(LamaPon::Hub::SettingsPath(), document);
+        WriteSettings(document);
     }
 
     // Hub設定から保存順のプロジェクトパスを読む。
-    std::vector<std::filesystem::path> LoadRecentPaths()
+    std::vector<std::filesystem::path> LoadRecentPaths(const Json& document)
     {
-        // Hub設定のJSON
-        const auto document = LoadSettingsDocument();
         // 保存順のプロジェクトパス
         std::vector<std::filesystem::path> result;
         // 保存済みのルート文字列
@@ -732,13 +806,14 @@ namespace LamaPon::Hub
 {
     std::filesystem::path SettingsPath()
     {
-        return KnownFolder(FOLDERID_LocalAppData)
-            / L"LamaPon"
+        return KnownFolder(FOLDERID_Profile)
+            / L".lamapon"
             / L"hub.json";
     }
 
     std::string LoadSkippedUpdateVersion()
     {
+        SettingsLock lock;
         return LoadSettingsDocument().value(
             "skippedUpdateVersion",
             std::string{});
@@ -746,14 +821,16 @@ namespace LamaPon::Hub
 
     void SaveSkippedUpdateVersion(const std::string& version)
     {
+        SettingsLock lock;
         // Hub設定のJSON
         auto document = LoadSettingsDocument();
         document["skippedUpdateVersion"] = version;
-        WriteJson(SettingsPath(), document);
+        WriteSettings(document);
     }
 
     std::filesystem::path LoadLastProjectLocation()
     {
+        SettingsLock lock;
         return LamaPon::PathFromUtf8(
             LoadSettingsDocument().value(
                 "lastProjectLocation",
@@ -763,11 +840,12 @@ namespace LamaPon::Hub
     void SaveLastProjectLocation(
         const std::filesystem::path& location)
     {
+        SettingsLock lock;
         // Hub設定のJSON
         auto document = LoadSettingsDocument();
         document["lastProjectLocation"] =
             LamaPon::PathToUtf8(location);
-        WriteJson(SettingsPath(), document);
+        WriteSettings(document);
     }
 
     std::filesystem::path DefaultProjectsDirectory()
@@ -953,12 +1031,13 @@ namespace LamaPon::Hub
 
     std::vector<RecentProject> LoadRecentProjects()
     {
+        SettingsLock lock;
         // 返す最近のプロジェクト一覧
         std::vector<RecentProject> projects;
         // 登録済みの比較用パス
         std::vector<std::wstring> keys;
         // Hub設定内の保存済みパス
-        for (const auto& storedPath : LoadRecentPaths())
+        for (const auto& storedPath : LoadRecentPaths(LoadSettingsDocument()))
         {
             // 処理対象の保存パス
             const auto path = Normalize(storedPath);
@@ -989,6 +1068,7 @@ namespace LamaPon::Hub
     void AddRecentProject(
         const std::filesystem::path& projectRoot)
     {
+        SettingsLock lock;
         // 正規化した登録対象パス
         const auto normalized = Normalize(projectRoot);
         if (!IsProject(normalized))
@@ -998,10 +1078,13 @@ namespace LamaPon::Hub
         }
         // 登録・削除対象の比較用パス
         const auto selectedKey = ComparisonKey(normalized);
+        auto document = LoadSettingsDocument();
+        if (document.contains("excludedFromImport"))
+            document["excludedFromImport"].erase(LamaPon::WideToUtf8(selectedKey));
         // 保存する最近のルート一覧
         std::vector<std::filesystem::path> paths{ normalized };
         // 処理対象の保存パス
-        for (const auto& path : LoadRecentPaths())
+        for (const auto& path : LoadRecentPaths(document))
         {
             if (ComparisonKey(path) != selectedKey
                 && IsProject(path))
@@ -1013,24 +1096,27 @@ namespace LamaPon::Hub
                 break;
             }
         }
-        SaveRecentPaths(paths);
+        SaveRecentPaths(document, paths);
     }
 
     void RemoveRecentProject(
         const std::filesystem::path& projectRoot)
     {
+        SettingsLock lock;
         // 登録・削除対象の比較用パス
         const auto selectedKey = ComparisonKey(projectRoot);
+        auto document = LoadSettingsDocument();
+        document["excludedFromImport"][LamaPon::WideToUtf8(selectedKey)] = true;
         // 保存する最近のルート一覧
         std::vector<std::filesystem::path> paths;
         // 処理対象の保存パス
-        for (const auto& path : LoadRecentPaths())
+        for (const auto& path : LoadRecentPaths(document))
         {
             if (ComparisonKey(path) != selectedKey)
             {
                 paths.push_back(Normalize(path));
             }
         }
-        SaveRecentPaths(paths);
+        SaveRecentPaths(document, paths);
     }
 }
