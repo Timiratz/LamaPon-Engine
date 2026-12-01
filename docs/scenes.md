@@ -20,7 +20,7 @@ scenes.RequestReload();
 ```
 
 ゲームを終了するときは`RequestQuit()`を呼びます。
-書き出したゲームはウィンドウを閉じ、エディターでは再生だけを止め、`LamaPonCli runtime`はセッションを`stopped`にします。
+Windows向けに書き出したゲームはウィンドウを閉じ、エディターでは再生だけを止め、`LamaPonCli runtime`はセッションを`stopped`にします。
 要求はScene更新の後に処理されるため、同じフレームの残りの更新はそのまま実行されます。
 
 ```cpp
