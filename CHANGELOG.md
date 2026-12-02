@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Web／PortableのゲームAPI
+
+- Web／Portable版で `Scene::MainCamera()` と `MeshRendererComponent::Color()`／`SetColor()` を使えるようにした。
+
 ### 描画検証とランタイムの改善
 
 - `LamaPonCli render` に仮想ポインター、状態イベント、描画を含むシミュレーションとCPU計測、テクスチャ転送の待機、画像データと実行状態のJSON出力を追加。

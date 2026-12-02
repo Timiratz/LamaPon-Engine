@@ -4300,6 +4300,14 @@ namespace LamaPon
         }
     }
 
+    // 選択中の主カメラを返します。
+    CameraComponent* Scene::MainCamera() const noexcept
+    {
+        return m_impl->mainCamera != nullptr
+            ? m_impl->mainCamera->GetComponent<CameraComponent>()
+            : nullptr;
+    }
+
     // scene所有のGameObjectを追加します(name: 表示名)
     GameObject& Scene::CreateGameObject(std::string name)
     {
@@ -6474,7 +6482,7 @@ namespace LamaPon
         Vec3 cameraUp{ 0.0f, 1.0f, 0.0f };
         // main cameraまたはscene内の最初のcameraです。
         if (auto* camera = m_impl->mainCamera != nullptr
-                ? m_impl->mainCamera->GetComponent<CameraComponent>()
+                ? MainCamera()
                 : FindComponentOfType<CameraComponent>())
         {
             // camera ownerのworld transformです。
