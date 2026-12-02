@@ -1173,6 +1173,19 @@ namespace LamaPon
             DirectX::XMFLOAT4 color,
             std::filesystem::path albedo = {});
 
+        // 基本色の各成分を0〜1に収めて設定します(color: アルファ乗算前のRGBA)。
+        void SetColor(const DirectX::XMFLOAT4& color) noexcept
+        {
+            m_color = {
+                std::clamp(color.x, 0.0f, 1.0f),
+                std::clamp(color.y, 0.0f, 1.0f),
+                std::clamp(color.z, 0.0f, 1.0f),
+                std::clamp(color.w, 0.0f, 1.0f)
+            };
+        }
+        // アルファ乗算前の基本色を取得します。
+        [[nodiscard]] const DirectX::XMFLOAT4& Color() const noexcept { return m_color; }
+
         // 裏面の描画方式を設定します。
         // SetCullMode(mode: 面カリング方式)
         void SetCullMode(ShaderCullMode mode) noexcept { m_cullMode = mode; }
@@ -3031,6 +3044,8 @@ namespace LamaPon
         // Scene内で共有する名前付きイベントバスを返します。
         [[nodiscard]] EventBus& Events() noexcept { return m_events; }
         [[nodiscard]] const EventBus& Events() const noexcept { return m_events; }
+        // シーンが選んだ主カメラを返します。未選択ならnullptrです。
+        [[nodiscard]] CameraComponent* MainCamera() const noexcept;
         // GameObjectの破棄を予約します。
         // DestroyGameObject(gameObject: 破棄対象)
         bool DestroyGameObject(GameObject& gameObject);

@@ -368,6 +368,14 @@ namespace
                 cameraApi.VerticalFieldOfView() == 0.8f
                 && cameraApi.NearPlane() == 0.25f
                 && cameraApi.FarPlane() == 250.0f;
+            // スクリプトから変更したメッシュの基本色。
+            LamaPon::MeshRendererComponent meshApi(
+                LamaPon::PrimitiveShape::Cube, {1.0f, 1.0f, 1.0f, 1.0f});
+            meshApi.SetColor({-0.5f, 0.25f, 1.5f, 0.5f});
+            // Windowsと同じ範囲制限が適用されたか。
+            const bool meshColorMatches = meshApi.Color().x == 0.0f
+                && meshApi.Color().y == 0.25f && meshApi.Color().z == 1.0f
+                && meshApi.Color().w == 0.5f;
             LamaPon::UIRectTransformComponent rectApi;
             const bool rectDefaultsMatch = rectApi.AnchorMin().x == 0.5f
                 && rectApi.AnchorMax().y == 0.5f && rectApi.Pivot().x == 0.5f
@@ -474,6 +482,7 @@ namespace
             const auto* ownerCamera =
                 Owner().GetComponent<LamaPon::CameraComponent>();
             const bool loadedCameraDefaultsMatch = ownerCamera != nullptr
+                && GetScene().MainCamera() == ownerCamera
                 && ownerCamera->VerticalFieldOfView() == DirectX::XM_PI / 4.0f
                 && ownerCamera->NearPlane() == 0.1f
                 && ownerCamera->FarPlane() == 1000.0f;
@@ -504,6 +513,7 @@ namespace
                 || !componentAccessorsWork
                 || !textDefaultsMatch || !textSettingsMatch
                 || !cameraDefaultsMatch || !cameraSettingsMatch
+                || !meshColorMatches
                 || !rectDefaultsMatch || !rectSettingsMatch
                 || !boxDefaultsMatch || !boxSettingsMatch
                 || !bodyDefaultsMatch || !bodySettingsMatch
