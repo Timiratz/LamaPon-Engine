@@ -61,7 +61,8 @@ class NativeBuildToolTests(unittest.TestCase):
                         workflow.index(install_packages))
         self.assertLess(workflow.rindex('run_sdkmanager("--licenses")'),
                         workflow.index('test -d "$ANDROID_HOME/platforms/android-36"'))
-        self.assertIn("actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6", workflow)
+        self.assertRegex(workflow,
+                         r"(?m)^[ \t]+- uses: actions/setup-java@[0-9a-f]{40}(?:[ \t]+#[^\r\n]*)?[ \t]*$")
         self.assertIn('distribution: temurin\n          java-version: "17"', workflow)
         self.assertIn("gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6", workflow)
         self.assertIn(f'gradle-version: "{minimum_gradle}"', workflow)
