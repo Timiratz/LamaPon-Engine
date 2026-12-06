@@ -12,6 +12,7 @@
 - 多段ブルームを追加し、画面効果の適用を実行環境間で統一。ボーン数が描画上限を超えるFBXは、ボーンの組み合わせごとに描画を分割。
 - 自作シェーダーの `ObjectBuffer` 末尾に `SkinRootWorld`（物体空間のWorld行列）を追加。スキンではFBXのスキンの根の骨（UnityのSkinnedMeshRenderer.rootBoneと同じ骨）、その他は `World` と同じ。モデルキャッシュの形式を4へ更新したため、FBXは初回に再インポートされる。
 - Scriptからゲームの終了を要求できるようにし、CLIのGame Moduleビルドに最適化オプションを追加。Game Module APIを82へ更新したため、既存のGame Moduleは再ビルドが必要。
+- モデルおよびテキスト描画の構造変更に合わせてGame Module APIを83へ更新。既存のGame Moduleは再ビルドが必要。
 - HubとCLIのプロジェクト履歴を共有し、旧Hubの履歴を移行。
 - `AssetManager::CreateModelInstance` が同じモデルの2つ目以降を、ファイル読込・キャッシュ照合・画像復号を省いて共有モデルから複製するようにした。頂点・番号・画像・入力配置は共有し、描画ごとに書き込むDirectXTK効果だけを部品ごとに作る（CMO/SDKMESH/VBOのD3D11経路は従来どおり毎回読み込む）。共有モデルは `LoadModel` と同じく `Invalidate`／`Clear` まで保持される。
 - 内容・圧縮・用途が同じモデル画像のD3D11ビューを、他の参照が残る間は共有するようにした。複数のFBXが同じ画像を使う場合の2つ目以降の転送を省く。
