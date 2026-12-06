@@ -145,20 +145,31 @@ namespace LamaPon
         std::vector<std::size_t> joints;
         // 骨の初期姿勢の逆行列
         std::vector<DirectX::XMFLOAT4X4> inverseBindMatrices;
+        // スキンの物体空間とするノード番号で、-1なら無し。
+        // FBXでは元のスキンの全骨のうち階層が最も浅い骨（同じ深さなら後の骨）で、
+        // UnityのSkinnedMeshRenderer.rootBoneと同じ骨になる。分割した描画単位も元のスキンの値を共有する。
+        std::ptrdiff_t rootJoint{ -1 };
     };
 
-    // CPU頂点はposition/normal/tangent/color/uv/blend indices/weights順で、他APIはこの保存データから資源を作ります。
+    // インポート後のCPU頂点・インデックスを、同じモデルの描画器間で共有します。
+    struct SkeletalCpuGeometry final
+    {
+        std::vector<std::uint8_t> vertices;
+        std::uint32_t vertexStride{};
+        std::vector<std::uint32_t> indices;
+        std::array<std::vector<std::uint32_t>, 2> lodIndices;
+    };
+
     struct SkeletalPrimitive final
     {
+        std::shared_ptr<const SkeletalCpuGeometry> cpuGeometry;
 
-        // 他APIでも使うCPU頂点列
-        std::vector<std::uint8_t> cpuVertexData;
-        // CPU頂点の間隔（バイト）
-        std::uint32_t cpuVertexStride{};
-        // 通常描画の頂点番号列
-        std::vector<std::uint32_t> cpuIndices;
-        // 中・遠距離LODの頂点番号列
-        std::array<std::vector<std::uint32_t>, 2> cpuLodIndices;
+        [[nodiscard]] const SkeletalCpuGeometry& CpuGeometry() const noexcept
+        {
+            static const SkeletalCpuGeometry empty;
+            return cpuGeometry ? *cpuGeometry : empty;
+        }
+
         // D3D11の頂点資源
         Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
         // D3D11の頂点番号資源

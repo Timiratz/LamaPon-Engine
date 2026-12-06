@@ -160,6 +160,8 @@ namespace LamaPon
             bool allowRootMotion = true);
         // 現在の状態の時刻を区間内に制限する(time: 再生時刻秒)。
         void SetAnimationTime(float time) noexcept;
+        // Controllerを使わない再生姿勢へ、時刻を指定した別のクリップを混ぜます。重み0で解除します。
+        void SetAnimationBlendPose(std::size_t index, float time, float weight) noexcept;
         // 現在の状態またはクリップの再生時刻秒を返す。
         [[nodiscard]] float AnimationTime() const noexcept
         {
@@ -487,6 +489,12 @@ namespace LamaPon
             const std::vector<ModelRendererComponent*>& batch,
             DirectX::FXMMATRIX view,
             DirectX::CXMMATRIX projection);
+        // D3D11の影の深度パスで同一バッチの描画器をまとめて描く(batch: 借用するモデル描画器一覧, view: カスケードのビュー行列, projection: カスケードの射影行列)。
+        // 一覧は同じフレームの影パスでCanBeInstancedとInstanceBatchKeyを確認済みのものに限り、カスケードごとの再確認を省く。
+        bool RenderShadowInstancedBatch(
+            const std::vector<ModelRendererComponent*>& batch,
+            DirectX::FXMMATRIX view,
+            DirectX::CXMMATRIX projection);
         // 画面上の大きさと品質設定から詳細度を選ぶ(view: ビュー行列, projection: 射影行列)。
         [[nodiscard]] std::size_t AutomaticLodLevel(
             DirectX::FXMMATRIX view,
@@ -520,6 +528,7 @@ namespace LamaPon
             DirectX::CXMMATRIX projection) override;
 
     private:
+        [[nodiscard]] bool IsAlphaBlended3D(bool refreshShader) const;
         // 従来形式に合成・深度・カリング状態を適用する(state: 宣言された描画状態)。
         void ApplyShaderRenderState(
             const ShaderRenderState& state) const;
@@ -533,6 +542,11 @@ namespace LamaPon
             bool occludedOnly = false);
         // 検証済みバッチをD3D12の組込照明でまとめ描画する(batch: 同じ識別値の描画器一覧, view: ビュー行列, projection: 射影行列)。
         [[nodiscard]] bool RenderD3D12InstancedBatch(
+            const std::vector<ModelRendererComponent*>& batch,
+            DirectX::FXMMATRIX view,
+            DirectX::CXMMATRIX projection);
+        // 検証済みバッチをD3D11でまとめ描画し、影の深度パスでは深度用インスタンスパスだけを描く(batch: 同じ識別値の描画器一覧, view: ビュー行列, projection: 射影行列)。
+        [[nodiscard]] bool RenderD3D11InstancedBatch(
             const std::vector<ModelRendererComponent*>& batch,
             DirectX::FXMMATRIX view,
             DirectX::CXMMATRIX projection);

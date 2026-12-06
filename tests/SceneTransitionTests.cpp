@@ -319,6 +319,9 @@ namespace
         // 時間ゼロの遷移を即時に進める。
         SceneTransitionTimeline instant;
         instant.Start(SceneTransitionSettings{});
+        Require(
+            NearlyEqual(instant.Coverage(), 1.0f),
+            "An instant transition must report full coverage before the first advance.");
         events = instant.Advance(0.0f, false);
         Require(
             events.covered && instant.IsFullyCovered(),
@@ -331,6 +334,22 @@ namespace
         Require(
             events.finished && !instant.IsActive(),
             "An instant transition must finish immediately.");
+
+        // 覆う時間0で開く時間だけある遷移は、開始直後から全面を覆う。
+        SceneTransitionSettings revealOnly;
+        revealOnly.coverDuration = 0.0f;
+        revealOnly.holdDuration = 0.0f;
+        revealOnly.revealDuration = 4.0f;
+        SceneTransitionTimeline opening;
+        opening.Start(revealOnly);
+        Require(
+            opening.Phase() == SceneTransitionPhase::Covering
+                && NearlyEqual(opening.Coverage(), 1.0f),
+            "A zero-length cover must report full coverage right after Start.");
+        events = opening.Advance(0.016f, true);
+        Require(
+            events.covered && opening.IsFullyCovered(),
+            "A zero-length cover must still publish the covered event on the next advance.");
 
         // 非有限時間で状態が進まないことを確認する。
         SceneTransitionTimeline guarded;

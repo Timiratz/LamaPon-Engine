@@ -1992,7 +1992,8 @@ namespace LamaPon
                     || state.blend
                         == ShaderBlendMode::Premultiplied
                 : m_material.BaseColor().w < 1.0f;
-            if (orderDependent)
+            // MeshRenderer の通常描画には輪郭パスがない。
+            if (orderDependent || state.instancedOutline)
             {
                 hasOrderDependentInstancedPass = true;
                 break;

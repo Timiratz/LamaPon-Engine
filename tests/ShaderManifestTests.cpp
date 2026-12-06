@@ -536,6 +536,9 @@ namespace
             R"({"version":1,"name":"A","type":"material","source":"a.hlsl","passes":[{"vertex":{"entry":"VS","target":"vs_5_0"},"pixel":{"entry":"PS","target":"ps_5_0"},"renderState":{"zTest":"Always","zWrite":true}}]})",
             "zTest=Always requires zWrite=false");
         RequireRejected(
+            R"({"version":1,"name":"A","type":"material","source":"a.hlsl","passes":[{"vertex":{"entry":"VS","target":"vs_5_0"},"pixel":{"entry":"PS","target":"ps_5_0"},"renderState":{"instancedOutline":true}}]})",
+            "instancedOutline requires an instanced material pass");
+        RequireRejected(
             R"({"version":1,"name":"A","type":"compute","source":"a.hlsl","passes":[{}]})",
             "compute stage");
         RequireRejected(

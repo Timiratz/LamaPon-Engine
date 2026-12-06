@@ -201,13 +201,14 @@ namespace LamaPon
         // 描画形式の頂点バイト列
         const auto* const vertexData =
             reinterpret_cast<const std::uint8_t*>(vertices.data());
-        primitive.cpuVertexData.assign(
+        auto cpuGeometry = std::make_shared<SkeletalCpuGeometry>();
+        cpuGeometry->vertices.assign(
             vertexData,
             vertexData + vertices.size() * sizeof(CpuModelVertex));
-        primitive.cpuVertexStride = sizeof(CpuModelVertex);
-        primitive.cpuIndices = std::move(indices);
+        cpuGeometry->vertexStride = sizeof(CpuModelVertex);
+        cpuGeometry->indices = std::move(indices);
         primitive.indexCount = static_cast<std::uint32_t>(
-            primitive.cpuIndices.size());
+            cpuGeometry->indices.size());
         primitive.meshNode = 0u;
         primitive.baseColor = { 1.0f, 1.0f, 1.0f, 1.0f };
         primitive.roughness = 0.5f;
@@ -220,6 +221,7 @@ namespace LamaPon
         SkeletalNode node;
         node.name = PathToUtf8(sourcePath.stem());
         model->nodes.push_back(std::move(node));
+        primitive.cpuGeometry = std::move(cpuGeometry);
         model->primitives.push_back(std::move(primitive));
         model->localBounds = bounds;
         model->hasLocalBounds = true;

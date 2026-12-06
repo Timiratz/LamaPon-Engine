@@ -563,6 +563,79 @@ int main()
                 "the compiled bytecode must survive");
         }
 
+        // キャッシュ限定の範囲は実コンパイルせず未命中を返し、保存済みの成果物だけを使う。
+        {
+            // キャッシュ衝突を避ける識別コメント
+            const auto marker = UniqueMarker("cache-only");
+            WriteFile(
+                root.Path() / L"cache-only.hlsl",
+                marker
+                + "float4 VSMain() : SV_Position"
+                " { return float4(0, 0, 0, 1); }\n");
+            {
+                // 未保存の入口を試す範囲
+                const LamaPon::ScopedShaderCacheOnly cacheOnly;
+                // 範囲内で未命中の例外が出たか
+                bool threwMiss{};
+                try
+                {
+                    static_cast<void>(LamaPon::CompileShaderCached(
+                        assets,
+                        L"cache-only.hlsl",
+                        "VSMain",
+                        "vs_5_0"));
+                }
+                catch (const LamaPon::ShaderCacheMiss&)
+                {
+                    threwMiss = true;
+                }
+                Require(
+                    threwMiss,
+                    "an uncached entry must not compile in a cache-only scope");
+                Require(
+                    cacheOnly.Missed(),
+                    "the scope must record the miss");
+            }
+            Require(
+                CompileMessage(
+                    assets,
+                    L"cache-only.hlsl",
+                    "VSMain",
+                    "vs_5_0").empty(),
+                "the compile outside the scope must succeed");
+            {
+                // 保存済みの入口を読む範囲
+                const LamaPon::ScopedShaderCacheOnly cacheOnly;
+                Require(
+                    CompileMessage(
+                        assets,
+                        L"cache-only.hlsl",
+                        "VSMain",
+                        "vs_5_0").empty(),
+                    "a cached entry must load in a cache-only scope");
+                Require(
+                    !cacheOnly.Missed(),
+                    "a cached entry is not a miss");
+                {
+                    // 内側で未命中を起こす範囲
+                    const LamaPon::ScopedShaderCacheOnly inner;
+                    Require(
+                        !CompileMessage(
+                            assets,
+                            L"cache-only.hlsl",
+                            "PSMain",
+                            "ps_5_0").empty(),
+                        "an uncached entry must report a miss");
+                    Require(
+                        inner.Missed(),
+                        "the inner scope must record the miss");
+                }
+                Require(
+                    cacheOnly.Missed(),
+                    "the outer scope must see the inner miss");
+            }
+        }
+
         std::cout << "Shader cache checks passed." << std::endl;
     }
     // 例外(exception: shader検査失敗情報)を標準エラーへ出力する。

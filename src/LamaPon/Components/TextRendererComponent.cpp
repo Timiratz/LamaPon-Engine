@@ -70,6 +70,18 @@ namespace LamaPon
         RefreshTexture();
     }
 
+    void TextRendererComponent::SetFontWeight(const int fontWeight)
+    {
+        const auto weight = static_cast<std::uint16_t>(
+            std::clamp(fontWeight, 100, 950));
+        if (m_layout.fontWeight == weight && !m_textureRefreshPending)
+        {
+            return;
+        }
+        m_layout.fontWeight = weight;
+        RefreshTexture();
+    }
+
     void TextRendererComponent::SetColor(const DirectX::XMFLOAT4& color)
     {
         // 色は画像に焼かないため、生成が保留中の場合だけ再試行します。

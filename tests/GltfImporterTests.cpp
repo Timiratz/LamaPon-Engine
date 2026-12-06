@@ -314,15 +314,15 @@ namespace
                     && right.inputLayout && right.effect,
                 "cached primitive GPU resources must exist");
             Require(
-                !left.cpuVertexData.empty()
-                    && left.cpuVertexStride > 0
-                    && left.cpuVertexData
-                        == right.cpuVertexData
-                    && left.cpuVertexStride
-                        == right.cpuVertexStride
-                    && left.cpuIndices == right.cpuIndices
-                    && left.cpuLodIndices
-                        == right.cpuLodIndices,
+                !left.CpuGeometry().vertices.empty()
+                    && left.CpuGeometry().vertexStride > 0
+                    && left.CpuGeometry().vertices
+                        == right.CpuGeometry().vertices
+                    && left.CpuGeometry().vertexStride
+                        == right.CpuGeometry().vertexStride
+                    && left.CpuGeometry().indices == right.CpuGeometry().indices
+                    && left.CpuGeometry().lodIndices
+                        == right.CpuGeometry().lodIndices,
                 "cached CPU geometry must match exactly");
             Require(
                 ReadBuffer(
@@ -441,9 +441,9 @@ namespace
                     && primitive.effect,
                 "glTF GPU resources were not created.");
             Require(
-                !primitive.cpuVertexData.empty()
-                    && primitive.cpuVertexStride > 0
-                    && !primitive.cpuIndices.empty(),
+                !primitive.CpuGeometry().vertices.empty()
+                    && primitive.CpuGeometry().vertexStride > 0
+                    && !primitive.CpuGeometry().indices.empty(),
                 "glTF CPU geometry was not retained.");
         }
 

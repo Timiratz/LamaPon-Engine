@@ -2225,8 +2225,8 @@ namespace
         for (const auto& primitive : asset->skeletalModel->primitives)
         {
             Require(
-                !primitive.cpuVertexData.empty()
-                    && !primitive.cpuIndices.empty()
+                !primitive.CpuGeometry().vertices.empty()
+                    && !primitive.CpuGeometry().indices.empty()
                     && !primitive.vertexBuffer
                     && !primitive.indexBuffer
                     && !primitive.effect,
@@ -2350,8 +2350,8 @@ namespace
         for (const auto& primitive : asset->skeletalModel->primitives)
         {
             Require(
-                !primitive.cpuVertexData.empty()
-                    && !primitive.cpuIndices.empty()
+                !primitive.CpuGeometry().vertices.empty()
+                    && !primitive.CpuGeometry().indices.empty()
                     && !primitive.vertexBuffer
                     && !primitive.indexBuffer
                     && !primitive.effect,
@@ -3065,10 +3065,10 @@ namespace
         for (const auto& primitive : model->primitives)
         {
             Require(
-                primitive.cpuIndices.size() == 18u
-                    && primitive.cpuVertexStride != 0u
-                    && primitive.cpuVertexData.size()
-                        == 12u * primitive.cpuVertexStride
+                primitive.CpuGeometry().indices.size() == 18u
+                    && primitive.CpuGeometry().vertexStride != 0u
+                    && primitive.CpuGeometry().vertices.size()
+                        == 12u * primitive.CpuGeometry().vertexStride
                     && !primitive.vertexBuffer
                     && !primitive.indexBuffer
                     && !primitive.effect,
@@ -3163,9 +3163,9 @@ namespace
         // 読み込んだ唯一のプリミティブ
         const auto& primitive = model->primitives.front();
         Require(
-            primitive.cpuVertexStride == 60u
-                && primitive.cpuVertexData.size() == 4u * 60u
-                && primitive.cpuIndices
+            primitive.CpuGeometry().vertexStride == 60u
+                && primitive.CpuGeometry().vertices.size() == 4u * 60u
+                && primitive.CpuGeometry().indices
                     == std::vector<std::uint32_t>{ 0u, 1u, 2u, 0u, 2u, 3u }
                 && !primitive.vertexBuffer
                 && !primitive.indexBuffer

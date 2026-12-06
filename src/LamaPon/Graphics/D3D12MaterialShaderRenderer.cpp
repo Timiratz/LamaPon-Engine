@@ -36,7 +36,7 @@ namespace
     // マテリアルの読み取り枠数
     constexpr std::size_t TextureSlotCount = 26u;
 
-    // b0の432バイトの配置をLamaPonLit.hlslと一致させます。
+    // b0の496バイトの配置をLamaPonLit.hlslと一致させます。
     struct ObjectConstants final
     {
         // ワールド変換行列
@@ -62,8 +62,10 @@ namespace
         DirectX::XMFLOAT4 emissiveParameters{};
         // 循環秒・デルタ秒・フレーム数
         DirectX::XMFLOAT4 timeParameters{};
+        // 物体空間のワールド行列。DirectX 12ではスキンもworldと同じ
+        DirectX::XMFLOAT4X4 skinRootWorld{};
     };
-    static_assert(sizeof(ObjectConstants) == 432u);
+    static_assert(sizeof(ObjectConstants) == 496u);
 
     struct DirectionalConstants final
     {
@@ -2102,6 +2104,7 @@ namespace LamaPon::Detail
         // 変換行列と素材のb0定数
         ObjectConstants object;
         object.world = request.world;
+        object.skinRootWorld = request.world;
         // ワールド変換行列
         const auto world = DirectX::XMLoadFloat4x4(&request.world);
         // カメラのビュー行列

@@ -164,6 +164,7 @@ namespace LamaPon
     {
     public:
         // 現在の覆い具合を維持して遷移を開始します(settings: 時間と変化曲線の設定)。
+        // 覆う時間が0の遷移は、開始した時点でCoverage()が1になります。
         void Start(const SceneTransitionSettings& settings);
         // 一段階まで時間軸を進め発生したイベントを返します(deltaSeconds: 非有限・負値を0とする実時間秒数, readyToReveal: 新シーンを開ける状態)。
         // 保持時間に加えて、即時遷移は準備完了1回、時間のある遷移は連続2回の呼び出しを待ちます。

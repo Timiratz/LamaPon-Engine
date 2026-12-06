@@ -45,6 +45,8 @@ namespace LamaPon
         std::string cull{ "Back" };
         // 色とアルファの合成方式
         std::string blend{ "Opaque" };
+        // インスタンス描画が通常の輪郭パスを代替する場合だけ指定する。
+        bool instancedOutline{};
     };
 
     // 描画経路は名前ではなくroleで選び、同じroleのパスも宣言順で実行する。

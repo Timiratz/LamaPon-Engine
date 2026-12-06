@@ -832,6 +832,12 @@ namespace
                 "blend",
                 state.blend,
                 error,
+                stateContext)
+            && ReadOptionalBool(
+                *found,
+                "instancedOutline",
+                state.instancedOutline,
+                error,
                 stateContext)))
         {
             return false;
@@ -1007,6 +1013,16 @@ namespace
                 {
                     return false;
                 }
+            }
+
+            if (pass.renderState.instancedOutline
+                && (assetType != LamaPon::ShaderAssetType::Material
+                    || pass.role != LamaPon::ShaderPassRole::Instanced))
+            {
+                error = context
+                    + ".renderState.instancedOutline requires an instanced "
+                      "material pass.";
+                return false;
             }
 
             // ステージJSON項目の反復位置

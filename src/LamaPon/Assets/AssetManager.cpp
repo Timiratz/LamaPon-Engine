@@ -292,6 +292,52 @@ namespace
         }
     }
 
+    // 共有モデルから描画単位の複製を作る(source: 共有モデル, device: 効果の作成先)。
+    // 頂点・番号・画像・入力配置は不変なので共有し、描画ごとに姿勢と材質を書き込む効果だけを作り直す。
+    // 効果を複製できないDirectXTK形式と、効果があるのにデバイスがない場合は空を返す。
+    [[nodiscard]] std::shared_ptr<LamaPon::ModelAsset>
+        CloneSkeletalModelAsset(
+            const LamaPon::ModelAsset& source,
+            ID3D11Device* const device)
+    {
+        if (source.model != nullptr || source.skeletalModel == nullptr)
+        {
+            return nullptr;
+        }
+        // 独立した部品一覧を持つ複製
+        auto skeletalModel = std::make_shared<LamaPon::SkeletalModel>(
+            *source.skeletalModel);
+        // 効果を作り直す描画部分
+        for (auto& primitive : skeletalModel->primitives)
+        {
+            if ((primitive.effect != nullptr
+                    || primitive.cutoutEffect != nullptr)
+                && device == nullptr)
+            {
+                return nullptr;
+            }
+            // 各インポーターと同じ初期設定で作る。
+            if (primitive.effect != nullptr)
+            {
+                primitive.effect =
+                    std::make_shared<DirectX::SkinnedEffect>(device);
+                primitive.effect->SetWeightsPerVertex(4);
+            }
+            if (primitive.cutoutEffect != nullptr)
+            {
+                primitive.cutoutEffect =
+                    std::make_shared<DirectX::SkinnedDGSLEffect>(device);
+                primitive.cutoutEffect->SetWeightsPerVertex(4);
+                primitive.cutoutEffect->SetTextureEnabled(true);
+                primitive.cutoutEffect->SetAlphaDiscardEnable(true);
+            }
+        }
+        // 共有モデルと同じ境界とパスを持つ複製
+        auto asset = std::make_shared<LamaPon::ModelAsset>(source);
+        asset->skeletalModel = std::move(skeletalModel);
+        return asset;
+    }
+
     // 対応DXGI形式を共通形式へ変換し未対応なら例外にする(format: 元の形式)。
     [[nodiscard]] LamaPon::GraphicsTextureFormat ToGraphicsTextureFormat(
         const DXGI_FORMAT format)
@@ -1658,6 +1704,17 @@ namespace LamaPon
         // 画像内容と用途の保存キー
         const std::uint64_t diskCacheKey =
             TextureCache::ComputeKey(bytes, compress, usage);
+        {
+            // 共有ビュー一覧の排他
+            std::scoped_lock lock(m_modelTextureViewMutex);
+            // 同じ内容から作った不変ビュー
+            if (const auto shared =
+                    m_modelTextureViews.find(diskCacheKey);
+                shared != m_modelTextureViews.end())
+            {
+                return shared->second;
+            }
+        }
         // 転送用の画像データ
         TextureLoader::PreparedTextureData prepared;
         // ディスクまたは先読みの結果
@@ -1684,7 +1741,25 @@ namespace LamaPon
             prepared = std::move(entry.data);
         }
         // モデル画像は法線の仮表示による陰影崩れを避け、全ミップを一度に転送する。
-        return TextureLoader::CreateTexture(m_device, prepared);
+        view = TextureLoader::CreateTexture(m_device, prepared);
+        if (view == nullptr)
+        {
+            return view;
+        }
+        // 共有ビュー一覧の排他
+        std::scoped_lock lock(m_modelTextureViewMutex);
+        // 一覧だけが参照するビューを外す(entry: キーと共有ビュー)。
+        std::erase_if(
+            m_modelTextureViews,
+            [](const auto& entry)
+            {
+                entry.second->AddRef();
+                return entry.second->Release() == 1;
+            });
+        // 同時に作られた場合は先に登録したビューを使う。
+        return m_modelTextureViews.try_emplace(
+            diskCacheKey,
+            std::move(view)).first->second;
     }
 
     GraphicsViewHandle
@@ -2755,6 +2830,34 @@ namespace LamaPon
 
         // 解決済みのアセットパス
         const auto resolvedPath = ResolvePath(path);
+        // 小文字化したモデル拡張子
+        auto extension = resolvedPath.extension().wstring();
+        std::ranges::transform(
+            extension,
+            extension.begin(),
+            std::towlower);
+        // D3D11のDirectXTK形式は部品の効果を複製できないため毎回読み込む。
+        const bool directXToolkitModel = m_device != nullptr
+            && (extension == L".cmo"
+                || extension == L".sdkmesh"
+                || extension == L".vbo");
+        if (!directXToolkitModel)
+        {
+            // 準備中の結果も回収する共有モデル
+            // 2つ目以降の生成はファイル読込・キャッシュ照合・画像復号を省いて複製する。
+            const auto shared = LoadModelImpl(resolvedPath);
+            if (shared != nullptr)
+            {
+                if (auto instance = CloneSkeletalModelAsset(
+                        *shared,
+                        m_device))
+                {
+                    return instance;
+                }
+            }
+            return LoadModelUncached(resolvedPath, m_context);
+        }
+
         // アセットの再利用キー
         const auto cacheKey = MakeCacheKey(resolvedPath);
         // 同じモデルの準備中判定
@@ -3088,6 +3191,7 @@ namespace LamaPon
         const std::wstring wideText = Utf8ToWide(text);
         // UTF16の書体名
         const std::wstring wideFontFamily = Utf8ToWide(fontFamily);
+        const int fontWeight = std::clamp<int>(layout.fontWeight, 100, 950);
         // 文字配置の制約横幅
         const float layoutWidth = std::clamp(layout.size.x, 0.0f, 4096.0f);
         // 文字配置の制約高さ
@@ -3106,6 +3210,8 @@ namespace LamaPon
         std::wstring cacheKey = wideFontFamily;
         cacheKey += L'\x1f';
         cacheKey += std::to_wstring(fontSize);
+        cacheKey += L',';
+        cacheKey += std::to_wstring(fontWeight);
         cacheKey += L'\x1f';
         cacheKey += std::to_wstring(layoutWidth);
         cacheKey += L',';
@@ -3135,7 +3241,7 @@ namespace LamaPon
             m_dwriteFactory->CreateTextFormat(
                 wideFontFamily.empty() ? L"Yu Gothic UI" : wideFontFamily.c_str(),
                 nullptr,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                static_cast<DWRITE_FONT_WEIGHT>(fontWeight),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 std::max(fontSize, 1.0f),
@@ -3456,6 +3562,15 @@ namespace LamaPon
     void AssetManager::Clear() noexcept
     {
         WaitForModelPreparation();
+        try
+        {
+            // 共有ビュー一覧の排他
+            std::scoped_lock lock(m_modelTextureViewMutex);
+            m_modelTextureViews.clear();
+        }
+        catch (...)
+        {
+        }
         try
         {
             // 世代更新と転送待ちの破棄を一括で行い、新世代の転送を誤って消さない。

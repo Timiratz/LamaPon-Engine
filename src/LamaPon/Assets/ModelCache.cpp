@@ -30,7 +30,8 @@ namespace
 
     // 保存項目・頂点配置・インポーターの意味を変えたら、キャッシュ版を更新する。
     // キャッシュ格納形式の版
-    constexpr std::uint32_t FormatVersion = 3;
+    // 4: スキンの物体空間ノード（rootJoint）を追加。
+    constexpr std::uint32_t FormatVersion = 4;
 
     // モデルキャッシュの識別子
     constexpr char Magic[4] = { 'T', 'M', 'D', 'L' };
@@ -906,6 +907,15 @@ namespace LamaPon::ModelCache
                 {
                     return nullptr;
                 }
+                // 物体空間ノード、-1は無し
+                const auto rootJoint = reader.Read<std::int64_t>();
+                if (reader.failed
+                    || rootJoint < -1
+                    || rootJoint >= static_cast<std::int64_t>(model->nodes.size()))
+                {
+                    return nullptr;
+                }
+                skin.rootJoint = static_cast<std::ptrdiff_t>(rootJoint);
             }
 
             // 復元するクリップの数
@@ -1070,10 +1080,11 @@ namespace LamaPon::ModelCache
                     cpuVertices.data(),
                     reader.data + reader.offset,
                     vertexBytes);
-                primitive.cpuVertexData.assign(
+                auto cpuGeometry = std::make_shared<SkeletalCpuGeometry>();
+                cpuGeometry->vertices.assign(
                     reader.data + reader.offset,
                     reader.data + reader.offset + vertexBytes);
-                primitive.cpuVertexStride = sizeof(ModelVertex);
+                cpuGeometry->vertexStride = sizeof(ModelVertex);
                 CreateBuffer(
                     device,
                     assets,
@@ -1150,7 +1161,7 @@ namespace LamaPon::ModelCache
                             .ReleaseAndGetAddressOf());
                     reader.offset += indexBytes;
                 }
-                primitive.cpuIndices = cpuIndices;
+                cpuGeometry->indices = cpuIndices;
 
                 if (primitive.skin < 0
                     && primitive.hasLocalBounds)
@@ -1170,7 +1181,7 @@ namespace LamaPon::ModelCache
                         {
                             continue;
                         }
-                        primitive.cpuLodIndices[level] =
+                        cpuGeometry->lodIndices[level] =
                             lodLevels[level];
                         CreateBuffer(
                             device,
@@ -1187,6 +1198,7 @@ namespace LamaPon::ModelCache
                     }
                 }
 
+                primitive.cpuGeometry = std::move(cpuGeometry);
                 BuildPrimitiveEffect(device, primitive);
                 if (hasCutout)
                 {
@@ -1369,6 +1381,10 @@ namespace LamaPon::ModelCache
                     skin.inverseBindMatrices.data(),
                     skin.inverseBindMatrices.size()
                         * sizeof(DirectX::XMFLOAT4X4));
+                AppendU64(
+                    output,
+                    static_cast<std::uint64_t>(
+                        static_cast<std::int64_t>(skin.rootJoint)));
             }
 
             AppendU32(

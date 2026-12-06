@@ -53,6 +53,8 @@ namespace LamaPon
         bool depthTest{ true };
         // 有効なJSON宣言の有無
         bool declared{};
+        // 輪郭を有効にした材質だけで使うインスタンス描画パス。
+        bool instancedOutline{};
     };
 
     // 描画状態のJSONを読み、未宣言や構文不正なら既定値を返す(shaderSource: HLSLソース文字列)。

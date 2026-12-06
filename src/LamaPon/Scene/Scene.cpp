@@ -2855,6 +2855,7 @@ namespace LamaPon
                                 text->WordWrap(),
                                 text->HorizontalAlignment(),
                                 text->VerticalAlignment());
+                        duplicateText.SetFontWeight(text->FontWeight());
                         duplicateText.SetSortOrder(
                             text->SortOrder());
                         duplicateComponent = &duplicateText;
@@ -7220,6 +7221,47 @@ namespace LamaPon
             m_graphics.SetLightingState(
                 shadowPassLighting);
 
+            // 影でまとめて描けるモデルを、カスケードごとの視錐台判定より前に一度だけ同じ識別値ごとに集めます。
+            // フレームデバッガーの使用中は描画イベントを個別に数えるため、従来どおり1体ずつ描きます。
+            // key: まとめ描画の識別値, value: 同じ識別値の候補
+            std::unordered_map<
+                std::uint64_t,
+                std::vector<ModelRendererComponent*>>
+                shadowInstanceCandidates;
+            if (!m_graphics.FrameDebug().IsEnabled())
+            {
+                // 候補を探す物体
+                for (const auto& gameObject : m_gameObjects)
+                {
+                    if (!gameObject->IsActiveInHierarchy()
+                        || visibility.lodHidden.contains(
+                            gameObject->Id()))
+                    {
+                        continue;
+                    }
+                    // 影のまとめ描画候補のモデル
+                    auto* const modelRenderer =
+                        gameObject->GetComponent<
+                            ModelRendererComponent>();
+                    if (modelRenderer != nullptr
+                        && modelRenderer->IsEnabled()
+                        && modelRenderer->CanBeInstanced())
+                    {
+                        shadowInstanceCandidates[
+                            modelRenderer->InstanceBatchKey()]
+                            .push_back(modelRenderer);
+                    }
+                }
+                std::erase_if(
+                    shadowInstanceCandidates,
+                    [](const auto& entry)
+                    {
+                        return entry.second.size() < 2;
+                    });
+            }
+            // カスケード内に残った同じ識別値の候補
+            std::vector<ModelRendererComponent*> shadowBatch;
+
             // 方向光の影描画先
             auto& shadowMap = m_graphics.Shadows();
             // 影のカスケード添字
@@ -7242,6 +7284,33 @@ namespace LamaPon
                         cascadeIndex));
                 try
                 {
+                    // 深度だけを書く不透明描画は順序で結果が変わらないため、まとめ描画を先に行います。
+                    // 描いた描画器は印を付け、下の個別描画で同じカスケード中に印を消費します。
+                    // batchKey: まとめ描画の識別値, candidates: 同じ識別値の候補
+                    for (const auto& [batchKey, candidates] :
+                        shadowInstanceCandidates)
+                    {
+                        static_cast<void>(batchKey);
+                        shadowBatch.clear();
+                        // カスケードの視錐台に入る候補
+                        for (auto* const candidate : candidates)
+                        {
+                            if (!shadowHidden.contains(
+                                    candidate->Owner().Id()))
+                            {
+                                shadowBatch.push_back(candidate);
+                            }
+                        }
+                        if (shadowBatch.size() >= 2)
+                        {
+                            static_cast<void>(
+                                shadowBatch.front()
+                                    ->RenderShadowInstancedBatch(
+                                        shadowBatch,
+                                        cascade.view,
+                                        cascade.projection));
+                        }
+                    }
                     // 描画対象の物体
                     for (const auto& gameObject : m_gameObjects)
                     {
@@ -8140,30 +8209,43 @@ namespace LamaPon
                     ModelRendererComponent>();
             if (modelRenderer != nullptr
                 && modelRenderer->IsEnabled()
-                && modelRenderer->CanBeInstanced()
-                && !modelRenderer->IsAlphaBlended3D())
+                && modelRenderer->CanBeInstanced())
             {
                 modelInstanceBatches[
                     modelRenderer->InstanceBatchKey()]
                     .push_back(modelRenderer);
             }
         }
-        // batchKey: 一括描画の識別鍵, batch: 同じ鍵を持つ描画候補
+        // 先頭モデルが現れる位置で描画し、それ以前の輪郭と深度の順序を保つ。
+        std::unordered_map<GameObjectId, std::vector<ModelRendererComponent*>*>
+            modelBatchesByFirstObject;
         for (auto& [batchKey, batch] : modelInstanceBatches)
         {
             static_cast<void>(batchKey);
-            if (batch.size() >= 2
-                && submitInstancedBatch(*batch.front(), batch.size())
-                && batch.front()->RenderInstancedBatch(
-                    batch,
-                    view,
-                    projection))
+            if (batch.size() >= 2)
             {
-                ++m_visibilityStats.modelInstanceBatchCount;
-                m_visibilityStats.modelInstancedRendererCount +=
-                    batch.size();
+                modelBatchesByFirstObject.emplace(
+                    batch.front()->Owner().Id(), &batch);
             }
         }
+        const auto renderModelBatch =
+            [&](const GameObject& object)
+            {
+                const auto found = modelBatchesByFirstObject.find(object.Id());
+                if (found == modelBatchesByFirstObject.end())
+                {
+                    return;
+                }
+                const auto& batch = *found->second;
+                if (submitInstancedBatch(*batch.front(), batch.size())
+                    && batch.front()->RenderInstancedBatch(
+                        batch, view, projection))
+                {
+                    ++m_visibilityStats.modelInstanceBatchCount;
+                    m_visibilityStats.modelInstancedRendererCount +=
+                        batch.size();
+                }
+            };
 
         // アルファ合成は不透明描画後に遠い順で描き、事前パスを持つ物体は連続する組を保ちます。
         struct AlphaBlendedDraw final
@@ -8194,6 +8276,7 @@ namespace LamaPon
 
             if (!gameObject->HasPreRender3DPass(m_graphics))
             {
+                renderModelBatch(*gameObject);
                 if (gameObject->HasAlphaBlended3DPass(
                         m_graphics))
                 {
@@ -8250,6 +8333,7 @@ namespace LamaPon
             // 事前パス組の描画対象物体
             for (auto* candidate : preRenderGroup)
             {
+                renderModelBatch(*candidate);
                 candidate->Render3D(
                     m_graphics,
                     view,

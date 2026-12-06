@@ -24,6 +24,8 @@ cbuffer ObjectBuffer : register(b0)
     float4 EmissiveParameters;
     // 1時間周期秒・差分秒・フレーム数
     float4 TimeParameters;
+    // 行優先の物体空間のWorld行列。スキンは根の骨（UnityのSkinnedMeshRenderer.rootBone相当）、その他はWorldと同じ
+    row_major float4x4 SkinRootWorld;
 };
 
 // t0の表面色画像

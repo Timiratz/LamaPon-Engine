@@ -283,6 +283,9 @@ namespace LamaPon::Detail
         shadowMap.reset();
         spotShadowMap.reset();
         pointShadowMap.reset();
+        // 前段キャッシュは項目を借用するため、所有するキャッシュより先に空にする。
+        skinnedMaterialShaderLookups.clear();
+        materialShaderLookups.clear();
         skinnedMaterialShaders.clear();
         materialShaders.clear();
         spriteShaders.clear();

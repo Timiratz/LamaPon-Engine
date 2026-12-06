@@ -1448,6 +1448,8 @@ namespace
                 { "occlusionCulledCount",
                     visibility.occlusionCulledCount },
                 { "lodCulledCount", visibility.lodCulledCount },
+                { "modelInstanceBatchCount", visibility.modelInstanceBatchCount },
+                { "modelInstancedRendererCount", visibility.modelInstancedRendererCount },
             } },
         };
         // gameState: snapshotへ返すnamed runtime state。
@@ -6074,6 +6076,12 @@ namespace
                     > b["meanMillisecondsPerFrame"].template get<double>();
             });
             report["simulationProfile"]["scopes"] = std::move(scopes);
+            const auto gpuMilliseconds = graphics.Gpu().LatestFrameMilliseconds();
+            if (graphics.Gpu().IsSupported() && gpuMilliseconds > 0.0f)
+            {
+                report["simulationProfile"]["latestGpuFrameMilliseconds"] =
+                    gpuMilliseconds;
+            }
         }
         if (options.snapshot)
         {

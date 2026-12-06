@@ -599,9 +599,11 @@ PORTABLE_UNSUPPORTED_COMPONENT_METHODS = {
         "ReloadMaterialAsset",
         "ReloadShader",
         "RenderInstancedBatch",
+        "RenderShadowInstancedBatch",
         "RootMotionNode",
         "Roughness",
         "RoughnessTexturePath",
+        "SetAnimationBlendPose",
         "SetAnimationControllerPath",
         "SetAnimationFloat",
         "SetAnimationTrigger",
@@ -758,7 +760,9 @@ PORTABLE_UNSUPPORTED_COMPONENT_METHODS = {
     ),
     "TextRendererComponent": (
         "DescribeDrawEvent",
-        "RenderSortOrder"
+        "FontWeight",
+        "RenderSortOrder",
+        "SetFontWeight",
     ),
     "TransformAnimatorComponent": (
         "ClipPath",
@@ -868,7 +872,7 @@ PORTABLE_SCENE_COMPONENT_INTEGER_FIELDS = {
     "maskInteraction", "columns", "rows", "referenceId", "targetTextureWidth",
     "targetTextureHeight", "shadowCascadeCount", "meshColumns", "meshRows",
     "openFrame", "closingStartFrame", "closingFrameCount", "boundColumns",
-    "boundRows",
+    "boundRows", "fontWeight",
 }
 PORTABLE_SCENE_COMPONENT_INTEGER_FIELD_TYPES = {
     "animationIndex": "unsigned integer",
@@ -891,6 +895,7 @@ PORTABLE_SCENE_COMPONENT_INTEGER_FIELD_TYPES = {
     "closingFrameCount": "signed 32-bit integer",
     "boundColumns": "signed 32-bit integer",
     "boundRows": "signed 32-bit integer",
+    "fontWeight": "signed 32-bit integer",
 }
 PORTABLE_SCENE_COMPONENT_ARRAY_FIELDS = {
     "color", "size", "offset", "velocity", "lifetime", "startSpeed",
@@ -988,6 +993,7 @@ PORTABLE_SCENE_COMPONENT_UNSUPPORTED_FIELDS = {
         "worldOverlay",
     },
     "SpriteRenderer": {"shader", "customParameters", "renderTexture"},
+    "TextRenderer": {"fontWeight"},
     "UIButton": {"loadTargetAdditive"},
     "UIImage": {"border", "renderTexture"},
     "AudioSource": {"streaming"},
@@ -4894,6 +4900,12 @@ def validate_portable_contract(
                     ))
             # TextRendererのフォント設定を検査します。
             if component_type == "TextRenderer":
+                if component.get("fontWeight", 400) != 400:
+                    findings.append(finding(
+                        "warning", "unsupported-portable-font-weight",
+                        f"「{name}」のTextRendererで指定したfontWeightはPortable出力に反映されません。",
+                        "Portable出力では標準の太さを使用します。",
+                    ))
                 # font_asset: パッケージするFontファイル。
                 font_asset = component.get("fontAsset", "")
                 # font_family: ブラウザーへ要求するFont名。

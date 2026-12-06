@@ -456,6 +456,24 @@ cbuffer ObjectBuffer : register(b0)
 秒は**1時間で巻き戻ります**。
 floatの仮数は24ビットしかなく、起動から数時間そのまま渡すと下位が丸められて、波のような高い周波数の動きがカクつき始めるためです。
 
+## 物体空間の行列（SkinRootWorld）
+
+`TimeParameters` の後に `row_major float4x4 SkinRootWorld` を宣言すると、描画する物体の「物体空間」のWorld行列を読めます。
+スキンを持つモデルでは、スキンの根の骨（そのスキンが使う骨のうち階層が最も浅いもの。同じ深さなら後の骨）のWorld行列です。
+UnityのSkinnedMeshRenderer.rootBoneと同じ骨で、Unityのシェーダーの `unity_ObjectToWorld` に当たります。
+スキンの無い描画では `World` と同じ値です。DirectX 12の描画では、スキンでも `World` と同じ値になります。
+
+頂点を骨で動かした後も、根の骨の向きを基準にした一定の方向を使いたいとき（Unityの輪郭線シェーダーの移植など）に使います。
+
+```hlsl
+cbuffer ObjectBuffer : register(b0)
+{
+    // …（既存の宣言をそのまま）…
+    float4 TimeParameters;
+    row_major float4x4 SkinRootWorld;
+};
+```
+
 ## バリアント（#pragma multi_compile）
 
 キーワードの組み合わせごとに、**別々のシェーダーとしてコンパイル**できます。
@@ -527,6 +545,23 @@ float4 PSMain(PixelInput input) : SV_Target
   `shader-cache`）。
   プレイヤーの初回起動でもコンパイルは走りません。
   書き出し時に自動で作られるので、こちらでする作業はありません
+
+### 静的と動的の分担
+
+- **静的（コンパイル済みを読むだけ）**: 書き出したゲームは同梱の`shader-cache`だけを使います。
+  エディターでも、一度コンパイルしたものは保存済みキャッシュから読みます。
+  材質シェーダー（MeshRenderer／ModelRendererのShader）は、必要な入口がすべてキャッシュにあれば、
+  初めて使うフレームでそのまま作られ、標準Litの代替表示を挟みません
+- **動的（実行時にコンパイル）**: キャッシュにない入口が1つでもあれば（初回・HLSLの編集後・エンジン更新後）、
+  コンパイルを含む効果全体をワーカースレッドで作り、メインスレッドは止めません。
+  終わるまでは標準Lit（骨変形モデルは骨変形の標準Lit）で描き、`GraphicsDevice::IsShaderCompiling`がtrueを返します。
+  完了は次の取得で反映されます。書き出したゲームは資産アーカイブの読み込みがスレッド安全でないため、同期で読みます
+- **使わないものは作りません**: 環境描画の後処理のうち設定で有効にするもの（画面輪郭・レンズフレア・FXAA・TAA・
+  光の筋・被写界深度・モーションブラー・自動露出・AO・反射用Hi-Z）は、初めて使うフレームで作ります。
+  AOなどを使わないプロジェクトでは、起動時にそのコンパイルが走りません。
+  書き出しでは全入口を事前コンパイルするので、後から有効にしても読むだけです
+- 一瞬の代替表示も避けたいもの（UIの板など）は、ゲーム開始時に`MaterialShader`で要求し、
+  `IsShaderCompiling`がfalseになるまで毎フレーム取得しながら隠してください
 
 ## 配布物からソースを外す
 
@@ -786,6 +821,13 @@ roleの全passを宣言順に使います。
 ただし`occluded` roleだけは「既存の深度より奥に隠れた部分」を描く意味を保つため、
 depthを`Greater`／書き込み無しへ固定します。このroleでは`blend`と`cull`は宣言どおり
 適用されますが、`zTest`と`zWrite`はroleの固定値が優先されます。
+
+DirectX 11の静的ModelRendererで輪郭付きモデルをまとめる場合は、通常の
+`outline`に対応する`instanced`パスを用意し、`renderState.instancedOutline`を
+`true`にします。通常色を描く`instanced`パスも別に必要です。輪郭が有効な材質
+（`CustomParameters[3].x > 0`）だけが輪郭用インスタンスパスを使います。
+埋込の色画像に依存するモデルは個別に描画し、この指定を使う場合は材質と色画像を
+ModelRendererで上書きします。対応するパスを持たない輪郭付きモデルも個別に描画します。
 
 #### Manifestの`properties`
 

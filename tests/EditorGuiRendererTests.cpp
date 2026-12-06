@@ -1136,16 +1136,20 @@ namespace
             std::uint64_t asyncShaderGeneration{};
             // asyncShaderError: 非同期reload後のerror message。
             std::string asyncShaderError;
-            static_cast<void>(asyncGraphics.MaterialShader(
+            const auto& shader = asyncGraphics.MaterialShader(
                 asyncShaderPath,
                 asyncShaderGeneration,
-                asyncShaderError));
+                asyncShaderError);
+            const bool pending =
+                asyncGraphics.IsShaderCompiling(asyncShaderPath);
+            const bool usingFallback = &shader == &asyncGraphics.Lit();
             Require(
                 asyncShaderError.empty()
-                    && asyncShaderGeneration == 0
-                    && asyncGraphics.IsShaderCompiling(asyncShaderPath),
+                    && (pending
+                        ? asyncShaderGeneration == 0 && usingFallback
+                        : asyncShaderGeneration != 0 && !usingFallback),
                 asyncShaderError.empty()
-                    ? "Background material shader compilation did not start"
+                    ? "Material shader neither used the cached effect nor began asynchronous preparation"
                     : asyncShaderError.c_str());
             asyncGraphics.Initialize(
                 window.Get(),

@@ -764,11 +764,12 @@ namespace LamaPon
                 // 共通CPU頂点列のバイト列
                 const auto* vertexBytes = reinterpret_cast<const std::uint8_t*>(
                     vertices.data());
-                primitive.cpuVertexData.assign(
+                auto cpuGeometry = std::make_shared<SkeletalCpuGeometry>();
+                cpuGeometry->vertices.assign(
                     vertexBytes,
                     vertexBytes + vertices.size() * sizeof(CpuModelVertex));
-                primitive.cpuVertexStride = sizeof(CpuModelVertex);
-                primitive.cpuIndices.reserve(
+                cpuGeometry->vertexStride = sizeof(CpuModelVertex);
+                cpuGeometry->indices.reserve(
                     static_cast<std::size_t>(indexCount64));
                 // 描画部分の索引終端
                 const auto indexEnd = subMesh.startIndex
@@ -784,10 +785,10 @@ namespace LamaPon
                         throw std::runtime_error(
                             "The CMO submesh contains an invalid vertex index.");
                     }
-                    primitive.cpuIndices.push_back(sourceIndices[index]);
+                    cpuGeometry->indices.push_back(sourceIndices[index]);
                 }
                 primitive.indexCount = static_cast<std::uint32_t>(
-                    primitive.cpuIndices.size());
+                    cpuGeometry->indices.size());
                 primitive.meshNode = meshNode;
                 primitive.skin = skinIndex;
                 // 材質上書き時の合成はModelRendererComponentが行う。
@@ -821,6 +822,7 @@ namespace LamaPon
                 // DirectXTK互換のため、発光画像は使わず発光色だけを保持する。
                 primitive.embeddedTextures.emissiveFactor =
                     primitive.emissiveFactor;
+                primitive.cpuGeometry = std::move(cpuGeometry);
                 model->primitives.push_back(std::move(primitive));
             }
         }

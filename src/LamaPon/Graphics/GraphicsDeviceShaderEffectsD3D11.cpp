@@ -230,6 +230,174 @@ namespace
             LamaPon::Detail::RenderTargetBackendAccess::Get(target));
     }
 
+    // 指定パスと要求キーワードをそのまま連結し、材質シェーダーの前段キャッシュキーにする(key: 出力先, shaderPath: 指定パス, keywords: 要求キーワード)。
+    // 区切りの0x1FはWindowsのパスに現れないため、異なる指定が同じキーになりません。
+    void BuildMaterialShaderLookupKey(
+        std::wstring& key,
+        const std::filesystem::path& shaderPath,
+        const LamaPon::ShaderKeywordSet& keywords)
+    {
+        key.assign(shaderPath.native());
+        // 整列済みの要求キーワード
+        for (const auto& keyword : keywords.Keywords())
+        {
+            key.push_back(L'\x1F');
+            // キーワードのUTF-8バイト
+            for (const char character : keyword)
+            {
+                key.push_back(static_cast<wchar_t>(
+                    static_cast<unsigned char>(character)));
+            }
+        }
+    }
+
+    // 材質効果を作り、ワーカー生成を始めたらtrueを返す(entry: 材質キャッシュ項目, device: 生成先, context: 効果が保持する描画文脈, assets: 取得元, path: 正規化した材質パス, skinned: 骨変形用か, allowAsync: ワーカー生成を許すか, generationCounter: 世代番号の採番元)。
+    // 静的な成果物(書出し同梱・保存済みキャッシュ)だけで作れる効果は、代替表示を挟まずその場で公開します。
+    // 実コンパイルが必要な入口があれば、コンパイルを含む効果全体をワーカーで作り、呼出しスレッドを止めません。
+    // D3D11の機器はスレッド安全で、LitEffectの生成は描画文脈を保持するだけなのでワーカーで作れます。
+    // 同期生成とキャッシュ済みの失敗は例外で返します。
+    template<typename Entry>
+    [[nodiscard]] bool BuildMaterialEffect(
+        Entry& entry,
+        ID3D11Device* const device,
+        ID3D11DeviceContext* const context,
+        LamaPon::AssetManager& assets,
+        const std::filesystem::path& path,
+        const bool skinned,
+        const bool allowAsync,
+        std::uint64_t& generationCounter)
+    {
+        if (allowAsync)
+        {
+            // キャッシュだけで作れた効果
+            std::unique_ptr<LamaPon::LitEffect> cached;
+            // キャッシュ済みの失敗理由
+            std::string cachedError;
+            // 実コンパイルが必要な入口があったか
+            bool missed{};
+            {
+                // 実コンパイルを禁じる範囲
+                const LamaPon::ScopedShaderCacheOnly cacheOnly;
+                try
+                {
+                    cached = std::make_unique<LamaPon::LitEffect>(
+                        device,
+                        context,
+                        assets,
+                        path,
+                        skinned,
+                        entry.keywords);
+                }
+                // キャッシュ済みの失敗または未命中の理由
+                catch (const std::exception& exception)
+                {
+                    cachedError = exception.what();
+                }
+                missed = cacheOnly.Missed();
+            }
+            if (!missed)
+            {
+                if (!cached)
+                {
+                    throw std::runtime_error(cachedError);
+                }
+                entry.effect = std::move(cached);
+                entry.generation = ++generationCounter;
+                entry.error.clear();
+                return false;
+            }
+
+            // ワーカーに固定するキーワード
+            auto keywords = entry.keywords;
+            entry.effect.reset();
+            entry.pending = true;
+            entry.error.clear();
+            // 未命中の入口を含めて、効果全体をワーカーで作ります。
+            entry.warming = std::async(
+                std::launch::async,
+                [device,
+                    context,
+                    assetManager = &assets,
+                    path,
+                    skinned,
+                    keywords = std::move(keywords)]
+                {
+                    // ワーカーの生成結果
+                    typename Entry::Built built;
+                    try
+                    {
+                        built.effect =
+                            std::make_unique<LamaPon::LitEffect>(
+                                device,
+                                context,
+                                *assetManager,
+                                path,
+                                skinned,
+                                keywords);
+                    }
+                    // 生成失敗の理由
+                    catch (const std::exception& exception)
+                    {
+                        built.error = exception.what();
+                    }
+                    catch (...)
+                    {
+                        built.error = "Unknown material shader failure.";
+                    }
+                    return built;
+                });
+            return true;
+        }
+
+        // 生成成功後に公開する新しい効果
+        auto candidate = std::make_unique<LamaPon::LitEffect>(
+            device,
+            context,
+            assets,
+            path,
+            skinned,
+            entry.keywords);
+        entry.effect = std::move(candidate);
+        entry.generation = ++generationCounter;
+        entry.error.clear();
+        return false;
+    }
+
+    // ワーカーの生成が終わっていれば結果を公開し、まだならtrueを返す(entry: 材質キャッシュ項目, generationCounter: 世代番号の採番元, failure: 失敗理由を診断文にする処理)。
+    template<typename Entry, typename DescribeFailure>
+    [[nodiscard]] bool AdoptBuiltMaterialEffect(
+        Entry& entry,
+        std::uint64_t& generationCounter,
+        const DescribeFailure& failure)
+    {
+        if (!entry.warming.valid())
+        {
+            // 結果を受け取れない待機は、次の確認で作り直します。
+            entry.pending = false;
+            entry.forceReload = true;
+            return false;
+        }
+        if (entry.warming.wait_for(std::chrono::seconds(0))
+            != std::future_status::ready)
+        {
+            return true;
+        }
+        // ワーカーの生成結果
+        auto built = entry.warming.get();
+        entry.pending = false;
+        if (built.effect)
+        {
+            entry.effect = std::move(built.effect);
+            entry.generation = ++generationCounter;
+            entry.error.clear();
+        }
+        else
+        {
+            entry.error = failure(built.error);
+        }
+        return false;
+    }
+
 }
 
 namespace LamaPon
@@ -1406,10 +1574,17 @@ namespace LamaPon
                     absolutePath.wstring()
                     + L"?"
                     + Utf8ToWide(variantKey));
-        // 用途別キャッシュの検索結果
-        const auto found = resources->materialShaders.find(cacheKey);
-        return found != resources->materialShaders.end()
-            && found->second->pending;
+        // 通常と骨変形のどちらかでワーカー生成中か調べます(entries: 用途別キャッシュ)。
+        const auto pendingIn = [&cacheKey](const auto& entries)
+        {
+            // 用途別キャッシュの検索結果
+            const auto found = entries.find(cacheKey);
+            return found != entries.end()
+                && found->second
+                && found->second->pending;
+        };
+        return pendingIn(resources->materialShaders)
+            || pendingIn(resources->skinnedMaterialShaders);
     }
 
     const ShaderVariantDeclaration&
@@ -2338,6 +2513,45 @@ namespace LamaPon
             return Lit();
         }
 
+        // 借用するD3D11のAPI資源
+        const auto& resources = RequireD3D11ApiResources();
+        // 指定のまま引く前段キャッシュのキー
+        auto& lookupKey = resources.materialShaderLookupKey;
+        BuildMaterialShaderLookupKey(lookupKey, shaderPath, keywords);
+        // 前段キャッシュの有効期限を判定する現在時刻
+        const auto lookupTime = std::chrono::steady_clock::now();
+        // 描画ごとのパス解決とキーワード正規化を省き、再確認間隔内の確定済み項目を返します。
+        if (const auto found =
+                resources.materialShaderLookups.find(lookupKey);
+            found != resources.materialShaderLookups.end())
+        {
+            // 前回解決した材質キャッシュ項目
+            auto* const cached = found->second.entry;
+            if (lookupTime < found->second.validUntil
+                && cached->observed
+                && !cached->forceReload
+                && !cached->pending
+                && lookupTime < cached->nextCheck)
+            {
+                generation = cached->generation;
+                error = cached->error;
+                if (cached->effect)
+                {
+                    return *cached->effect;
+                }
+                if (!cached->error.empty())
+                {
+                    // 借用するマゼンタの代替効果
+                    if (auto* const placeholder =
+                            ShaderErrorPlaceholder(false))
+                    {
+                        return *placeholder;
+                    }
+                }
+                return Lit();
+            }
+        }
+
         // 正規化したシェーダー絶対パス
         const auto absolutePath =
             Assets().ResolvePath(shaderPath).lexically_normal();
@@ -2358,12 +2572,18 @@ namespace LamaPon
                     + L"?"
                     + Utf8ToWide(variantKey));
         // 用途とキーワード別のキャッシュ
-        auto& entry = RequireD3D11ApiResources().materialShaders[cacheKey];
+        auto& entry = resources.materialShaders[cacheKey];
         if (!entry)
         {
             entry = std::make_unique<MaterialShaderEntry>();
             entry->keywords = normalized.Keywords();
         }
+        // パス解決と正規化の結果を再確認間隔と同じ250ミリ秒だけ前段キャッシュに保持します。
+        resources.materialShaderLookups.insert_or_assign(
+            lookupKey,
+            Detail::GraphicsDeviceD3D11Resources::MaterialShaderLookup{
+                entry.get(),
+                lookupTime + std::chrono::milliseconds(250) });
 
 
         // 成功した効果、失敗時の代替効果、標準Litの順で返します。
@@ -2385,46 +2605,24 @@ namespace LamaPon
             return Lit();
         };
 
-        // 非同期のキャッシュ準備完了後、呼び出しスレッドでGPU効果を作成します。
-        if (entry->pending)
-        {
-            if (entry->warming.valid()
-                && entry->warming.wait_for(
-                        std::chrono::seconds(0))
-                    == std::future_status::ready)
-            {
-                entry->warming.get();
-                entry->pending = false;
-                try
+        // ワーカーで作った効果を、完了後の最初の呼出しで公開します。
+        if (entry->pending
+            && AdoptBuiltMaterialEffect(
+                *entry,
+                m_state->m_materialShaderGeneration,
+                [this, &absolutePath](const std::string& reason)
                 {
-                    entry->effect =
-                        std::make_unique<LitEffect>(
-                            Device(),
-                            Context(),
-                            Assets(),
-                            absolutePath,
-                            false,
-                            entry->keywords);
-                    entry->generation =
-                        ++m_state->m_materialShaderGeneration;
-                    entry->error.clear();
-                }
-                catch (const std::exception& exception)
-                {
-                    entry->error = DescribeShaderFailure(
+                    return DescribeShaderFailure(
                         Assets(),
                         absolutePath,
-                        exception.what(),
+                        reason.c_str(),
                         ShaderUsage::Material);
-                }
-            }
-            else
-            {
-                // 非同期コンパイルの完了までは標準Litで描画を継続します。
-                generation = entry->generation;
-                error.clear();
-                return Lit();
-            }
+                }))
+        {
+            // 非同期コンパイルの完了までは標準Litで描画を継続します。
+            generation = entry->generation;
+            error.clear();
+            return Lit();
         }
 
         // 再確認間隔を判定する現在時刻
@@ -2499,43 +2697,19 @@ namespace LamaPon
                 try
                 {
                     // アーカイブの読み取りはスレッド安全でないため同期処理を使います。
-                    if (m_state->m_asyncShaderCompilation
-                        && !Assets().IsArchived())
+                    if (BuildMaterialEffect(
+                            *entry,
+                            Device(),
+                            Context(),
+                            Assets(),
+                            absolutePath,
+                            false,
+                            m_state->m_asyncShaderCompilation
+                                && !Assets().IsArchived(),
+                            m_state->m_materialShaderGeneration))
                     {
-
-                        // 非同期処理が借用する取得元
-                        auto* const assets = &Assets();
-                        // 非同期処理に固定する素材パス
-                        const auto path = absolutePath;
-                        // 非同期処理に固定するキーワード
-                        const auto keywordList = entry->keywords;
-                        entry->effect.reset();
-                        entry->pending = true;
-                        entry->error.clear();
-                        // パスとキーワードを固定してCPU側のコンパイルキャッシュを準備します。
-                        entry->warming = std::async(
-                            std::launch::async,
-                            [assets, path, keywordList]
-                            {
-                                WarmShaderCache(
-                                    *assets,
-                                    path,
-                                    keywordList);
-                            });
                         return Lit();
                     }
-                    // 生成成功後に公開する新しい効果
-                    auto candidate = std::make_unique<LitEffect>(
-                        Device(),
-                        Context(),
-                        Assets(),
-                        absolutePath,
-                        false,
-                        entry->keywords);
-                    entry->effect = std::move(candidate);
-                    entry->generation =
-                        ++m_state->m_materialShaderGeneration;
-                    entry->error.clear();
                 }
                 catch (const std::exception& exception)
                 {
@@ -2568,6 +2742,40 @@ namespace LamaPon
             return nullptr;
         }
 
+        // 借用するD3D11のAPI資源
+        const auto& resources = RequireD3D11ApiResources();
+        // 指定のまま引く前段キャッシュのキー
+        auto& lookupKey = resources.materialShaderLookupKey;
+        BuildMaterialShaderLookupKey(lookupKey, shaderPath, keywords);
+        // 前段キャッシュの有効期限を判定する現在時刻
+        const auto lookupTime = std::chrono::steady_clock::now();
+        // 描画ごとのパス解決とキーワード正規化を省き、再確認間隔内の確定済み項目を返します。
+        if (const auto found =
+                resources.skinnedMaterialShaderLookups.find(lookupKey);
+            found != resources.skinnedMaterialShaderLookups.end())
+        {
+            // 前回解決した材質キャッシュ項目
+            auto* const cached = found->second.entry;
+            if (lookupTime < found->second.validUntil
+                && cached->observed
+                && !cached->forceReload
+                && !cached->pending
+                && lookupTime < cached->nextCheck)
+            {
+                generation = cached->generation;
+                error = cached->error;
+                if (cached->effect)
+                {
+                    return cached->effect.get();
+                }
+                if (!cached->error.empty())
+                {
+                    return ShaderErrorPlaceholder(true);
+                }
+                return nullptr;
+            }
+        }
+
         // 正規化したシェーダー絶対パス
         const auto absolutePath =
             Assets().ResolvePath(shaderPath).lexically_normal();
@@ -2587,12 +2795,18 @@ namespace LamaPon
                     + L"?"
                     + Utf8ToWide(variantKey));
         // 用途とキーワード別のキャッシュ
-        auto& entry = RequireD3D11ApiResources().skinnedMaterialShaders[cacheKey];
+        auto& entry = resources.skinnedMaterialShaders[cacheKey];
         if (!entry)
         {
             entry = std::make_unique<MaterialShaderEntry>();
             entry->keywords = normalized.Keywords();
         }
+        // パス解決と正規化の結果を再確認間隔と同じ250ミリ秒だけ前段キャッシュに保持します。
+        resources.skinnedMaterialShaderLookups.insert_or_assign(
+            lookupKey,
+            Detail::GraphicsDeviceD3D11Resources::MaterialShaderLookup{
+                entry.get(),
+                lookupTime + std::chrono::milliseconds(250) });
 
 
         // 成功した骨変形効果か失敗時の代替効果を返し、未設定はnullptrです。
@@ -2608,6 +2822,26 @@ namespace LamaPon
             }
             return nullptr;
         };
+
+        // ワーカーで作った効果を、完了後の最初の呼出しで公開します。
+        if (entry->pending
+            && AdoptBuiltMaterialEffect(
+                *entry,
+                m_state->m_materialShaderGeneration,
+                [this, &absolutePath](const std::string& reason)
+                {
+                    return DescribeShaderFailure(
+                        Assets(),
+                        absolutePath,
+                        reason.c_str(),
+                        ShaderUsage::Material);
+                }))
+        {
+            // 非同期コンパイルの完了までは標準の骨変形Litで描画を継続します。
+            generation = entry->generation;
+            error.clear();
+            return &SkinnedLit();
+        }
 
         // 再確認間隔を判定する現在時刻
         const auto now = std::chrono::steady_clock::now();
@@ -2680,18 +2914,22 @@ namespace LamaPon
             {
                 try
                 {
-                    // 生成成功後に公開する新しい効果
-                    auto candidate = std::make_unique<LitEffect>(
-                        Device(),
-                        Context(),
-                        Assets(),
-                        absolutePath,
-                        true,
-                        entry->keywords);
-                    entry->effect = std::move(candidate);
-                    entry->generation =
-                        ++m_state->m_materialShaderGeneration;
-                    entry->error.clear();
+                    // アーカイブの読み取りはスレッド安全でないため同期処理を使います。
+                    if (BuildMaterialEffect(
+                            *entry,
+                            Device(),
+                            Context(),
+                            Assets(),
+                            absolutePath,
+                            true,
+                            m_state->m_asyncShaderCompilation
+                                && !Assets().IsArchived(),
+                            m_state->m_materialShaderGeneration))
+                    {
+                        generation = entry->generation;
+                        error.clear();
+                        return &SkinnedLit();
+                    }
                 }
                 catch (const std::exception& exception)
                 {
