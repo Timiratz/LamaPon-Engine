@@ -775,6 +775,26 @@ class WebExportToolTests(unittest.TestCase):
                 | set(EXPORT_WEB.PORTABLE_MATERIAL_LIST_FIELD_TYPES))
         )
 
+    def test_nondefault_font_weight_warns_in_portable_export(self):
+        with tempfile.TemporaryDirectory(prefix="lamapon-web-") as directory:
+            root = Path(directory)
+            project = self._portable_fixture(root, scene=json.dumps({
+                "format": "LamaPonScene", "mainCamera": 1,
+                "objects": [{
+                    "id": 1, "name": "Camera", "components": [
+                        {"type": "Camera"},
+                        {"type": "TextRenderer", "fontWeight": 400},
+                        {"type": "TextRenderer", "fontWeight": 700},
+                    ],
+                }],
+            }))
+            findings = EXPORT_WEB.validate_web_compatibility(
+                root, project, "webgl2-basic-3d", "lamapon-web-target")
+            warnings = [item for item in findings
+                        if item["code"] == "unsupported-portable-font-weight"]
+            self.assertEqual(len(warnings), 1, findings)
+            self.assertEqual(warnings[0]["level"], "warning")
+
     def test_portable_scene_object_field_differences_are_diagnosed(self):
         with tempfile.TemporaryDirectory(prefix="lamapon-web-") as directory:
             root = Path(directory)

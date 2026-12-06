@@ -463,6 +463,7 @@ Inspectorでは次を編集できます。
 日本語文字テクスチャは、テキスト・書式・レイアウト設定ごとにAssetManagerでキャッシュされます。
 Windowsでは、TextRendererのシーン／Prefab JSONに`fontWeight`を指定するか、
 `SetFontWeight()`を呼ぶと文字の太さを調整できます。既定は400で、太字は700です。
+WebなどのPortable出力では標準の太さで表示されます。
 
 ### 数字が変わり続ける表示のコツ
 
