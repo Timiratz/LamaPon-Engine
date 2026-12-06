@@ -1,6 +1,7 @@
 #pragma once
 
 #include <DirectXMath.h>
+#include <cstdint>
 
 namespace LamaPon
 {
@@ -40,6 +41,8 @@ namespace LamaPon
         };
         // 幅指定時の自動折り返し
         bool wordWrap{};
+        // 400が標準、700が太字。
+        std::uint16_t fontWeight{ 400 };
     };
 
     // 白い文字画像に乗算する描画色を作ります(color: アルファ乗算前のRGBA色)。

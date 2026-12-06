@@ -1175,18 +1175,19 @@ namespace LamaPon
                 // 共通CPU頂点列のバイト列
                 const auto* const vertexBytes =
                     reinterpret_cast<const std::uint8_t*>(vertices.data());
-                primitive.cpuVertexData.assign(
+                auto cpuGeometry = std::make_shared<SkeletalCpuGeometry>();
+                cpuGeometry->vertices.assign(
                     vertexBytes,
                     vertexBytes + vertices.size() * sizeof(CpuModelVertex));
-                primitive.cpuVertexStride = sizeof(CpuModelVertex);
-                primitive.cpuIndices.reserve(triangles.size());
+                cpuGeometry->vertexStride = sizeof(CpuModelVertex);
+                cpuGeometry->indices.reserve(triangles.size());
                 // 最小索引を引く元の頂点番号
                 for (const auto index : triangles)
                 {
-                    primitive.cpuIndices.push_back(index - minimumIndex);
+                    cpuGeometry->indices.push_back(index - minimumIndex);
                 }
                 primitive.indexCount = static_cast<std::uint32_t>(
-                    primitive.cpuIndices.size());
+                    cpuGeometry->indices.size());
                 primitive.meshNode = meshNode;
 
                 primitive.baseColor = material.baseColor;
@@ -1198,6 +1199,7 @@ namespace LamaPon
                 primitive.embeddedTextures.albedo = material.albedo;
                 primitive.embeddedTextures.normal = material.normal;
                 primitive.embeddedTextures.emissiveFactor = material.emissive;
+                primitive.cpuGeometry = std::move(cpuGeometry);
                 model->primitives.push_back(std::move(primitive));
             }
         }

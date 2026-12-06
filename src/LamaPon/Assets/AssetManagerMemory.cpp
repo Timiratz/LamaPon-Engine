@@ -138,11 +138,11 @@ namespace LamaPon
             {
                 // CPU幾何とLODのバイト数
                 std::uint64_t geometryBytes =
-                    primitive.cpuVertexData.size()
-                    + primitive.cpuIndices.size()
+                    primitive.CpuGeometry().vertices.size()
+                    + primitive.CpuGeometry().indices.size()
                         * sizeof(std::uint32_t);
                 // 集計するLODの索引列
-                for (const auto& lodIndices : primitive.cpuLodIndices)
+                for (const auto& lodIndices : primitive.CpuGeometry().lodIndices)
                 {
                     geometryBytes +=
                         lodIndices.size() * sizeof(std::uint32_t);
@@ -150,11 +150,11 @@ namespace LamaPon
                 // 共通幾何のCPU保持量とGPU転送量を同じバイト数として見積もる。
                 memory.gpuBytes += geometryBytes;
                 memory.cpuBytes += geometryBytes;
-                if (primitive.cpuVertexStride > 0)
+                if (primitive.CpuGeometry().vertexStride > 0)
                 {
                     memory.vertices +=
-                        primitive.cpuVertexData.size()
-                        / primitive.cpuVertexStride;
+                        primitive.CpuGeometry().vertices.size()
+                        / primitive.CpuGeometry().vertexStride;
                 }
                 memory.triangles += primitive.indexCount / 3u;
                 ++memory.parts;

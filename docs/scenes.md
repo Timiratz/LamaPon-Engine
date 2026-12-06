@@ -132,6 +132,7 @@ LAMAPON_SCRIPT(FadeCover)
 
 `TransitionCoverage()`はイージング適用済みで、0で何も覆わず、1で全面を覆います。
 覆い終えた瞬間から新Sceneの有効化までは1のまま保たれるので、この間に切り替わりが隠れます。
+`coverDuration`が0の遷移は、`PlayTransition`を呼んだ直後から1を返します。新Sceneの`Start`で「真っ暗から開く」遷移を始めても、最初のフレームが覆われます（`SceneTransition.Covered`は従来どおり次のフレームに届きます）。
 ワイプやアイリスにしたいときは、同じ値をSpriteの大きさや位置、独自のピクセルシェーダーへ渡します。
 
 ### 時間を指定して切り替える

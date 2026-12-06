@@ -49,6 +49,10 @@ namespace
     thread_local std::filesystem::path g_writeOverride;
     // スレッド内の強制コンパイル
     thread_local bool g_forceCompile{};
+    // 実コンパイルを禁じるキャッシュ限定範囲の入れ子数
+    thread_local int g_cacheOnlyDepth{};
+    // キャッシュ限定範囲で実コンパイルが必要になったか
+    thread_local bool g_cacheMissed{};
 
     class ScopedPrecompileContext final
     {
@@ -1222,6 +1226,25 @@ namespace
 
 namespace LamaPon
 {
+    ScopedShaderCacheOnly::ScopedShaderCacheOnly() noexcept
+        : m_outerMissed(g_cacheMissed)
+    {
+        ++g_cacheOnlyDepth;
+        g_cacheMissed = false;
+    }
+
+    ScopedShaderCacheOnly::~ScopedShaderCacheOnly()
+    {
+        --g_cacheOnlyDepth;
+        // 外側の範囲にも内側の未命中を伝える。
+        g_cacheMissed = m_outerMissed || g_cacheMissed;
+    }
+
+    bool ScopedShaderCacheOnly::Missed() const noexcept
+    {
+        return g_cacheMissed;
+    }
+
     std::filesystem::path ShaderCacheDirectory()
     {
         // ユーザー別データ保存先の取得領域
@@ -2246,6 +2269,18 @@ namespace LamaPon
                     }
                 }
             }
+        }
+
+        // キャッシュ限定の範囲では呼出しスレッドでコンパイルせず、未命中を返します。
+        if (g_cacheOnlyDepth > 0 && !g_forceCompile)
+        {
+            g_cacheMissed = true;
+            throw LamaPon::ShaderCacheMiss(
+                "Shader cache miss: "
+                + sourceName
+                + " ("
+                + (entryPoint != nullptr ? entryPoint : "")
+                + ")");
         }
 
         // 追加マクロ一覧

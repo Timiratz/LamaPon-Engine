@@ -488,6 +488,14 @@ namespace LamaPon
             return;
         }
         m_phase = SceneTransitionPhase::Covering;
+        // 覆う時間が0なら、次のAdvanceを待たずに全面を覆った値を返します。
+        // 開始直後のフレームで覆いが0になり、画面が一瞬見えるのを防ぎます。
+        // coveredイベントは従来どおり次のAdvanceで発生します。
+        if (!(m_settings.coverDuration > 0.0f))
+        {
+            m_progress = 1.0f;
+            return;
+        }
         m_progress = previousPhase == SceneTransitionPhase::Idle
             ? 0.0f
             : InverseEasing(m_settings.easing, currentCoverage);

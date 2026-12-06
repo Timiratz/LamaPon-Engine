@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,32 @@ namespace LamaPon
             const char* entryPoint,
             const char* target,
             const std::vector<std::string>& defines = {});
+
+    // キャッシュ限定の範囲内で、実コンパイルが必要になった入口を知らせる例外。
+    class ShaderCacheMiss final : public std::runtime_error
+    {
+    public:
+        using std::runtime_error::runtime_error;
+    };
+
+    // 呼出しスレッドで、キャッシュにない入口の実コンパイルを禁じる範囲。
+    // 範囲内のCompileShaderCachedは、コンパイルが必要ならShaderCacheMissを送出して未命中を記録する。
+    // 呼出し側が例外を握りつぶしても、Missedで未命中を判定できる。入れ子にできる。
+    class ScopedShaderCacheOnly final
+    {
+    public:
+        ScopedShaderCacheOnly() noexcept;
+        ~ScopedShaderCacheOnly();
+        ScopedShaderCacheOnly(const ScopedShaderCacheOnly&) = delete;
+        ScopedShaderCacheOnly& operator=(const ScopedShaderCacheOnly&) = delete;
+
+        // 範囲の開始後に実コンパイルが必要な入口があったか返す。
+        [[nodiscard]] bool Missed() const noexcept;
+
+    private:
+        // 外側の範囲から引き継いだ未命中
+        bool m_outerMissed{};
+    };
 
     // 同じマクロ集合の依存ファイルの状態を識別値へまとめる(assets: 借用する資産管理器, path: HLSLソースパス, defines: 整列済みマクロ一覧)。
     // 未記録・アーカイブ・取得失敗は0とし、通常はパス・存在・更新時刻・サイズを照合する。

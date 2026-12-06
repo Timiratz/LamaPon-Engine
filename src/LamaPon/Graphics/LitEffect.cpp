@@ -78,6 +78,7 @@ namespace
         // 変換する描画状態
         LamaPon::ShaderRenderState state;
         state.declared = true;
+        state.instancedOutline = description.instancedOutline;
 
         // 小文字に揃えた合成方式
         const auto blend = FoldAsciiLower(description.blend);
@@ -754,6 +755,14 @@ namespace LamaPon
             "ID3D11Device::CreateSamplerState(shadow)");
     }
 
+    void LitEffect::SetSkinRootWorld(
+        DirectX::FXMMATRIX world) noexcept
+    {
+        DirectX::XMStoreFloat4x4(
+            &m_objectConstants.skinRootWorld,
+            world);
+    }
+
     void LitEffect::SetMatrices(
         DirectX::FXMMATRIX world,
         DirectX::CXMMATRIX view,
@@ -762,6 +771,7 @@ namespace LamaPon
         using namespace DirectX;
 
         XMStoreFloat4x4(&m_objectConstants.world, world);
+        XMStoreFloat4x4(&m_objectConstants.skinRootWorld, world);
         XMStoreFloat4x4(
             &m_objectConstants.viewProjection,
             view * projection);
@@ -1431,6 +1441,63 @@ namespace LamaPon
             m_selectedManifestPasses[RoleIndex(role)]);
     }
 
+    const LitEffect::ManifestPass*
+        LitEffect::InstancedDepthPass() const noexcept
+    {
+        if (!m_manifestEffect)
+        {
+            return nullptr;
+        }
+        // インスタンス役割のManifestパス
+        for (const auto& pass :
+            m_manifestPasses[RoleIndex(ShaderPassRole::Instanced)])
+        {
+            if (!pass.renderState.instancedOutline)
+            {
+                return &pass;
+            }
+        }
+        return nullptr;
+    }
+
+    bool LitEffect::SupportsInstancedDepth() const noexcept
+    {
+        // 通常色の先頭パス
+        const auto* const primary = ManifestPassAt(PrimaryRole(), 0);
+        // 深度に使うインスタンスパス
+        const auto* const instanced = InstancedDepthPass();
+        if (m_skinned || primary == nullptr || instanced == nullptr)
+        {
+            return false;
+        }
+        // 影の形を変えるHS・DS・GSがないか調べる(program: 確認するシェーダー)。
+        const auto hasNoDeformation = [](const ShaderProgram& program)
+        {
+            return program.VertexShader() != nullptr
+                && program.HullShader() == nullptr
+                && program.DomainShader() == nullptr
+                && program.GeometryShader() == nullptr;
+        };
+        if (!hasNoDeformation(primary->program)
+            || !hasNoDeformation(instanced->program))
+        {
+            return false;
+        }
+        // 半透明の通常色パスを持つ部品は影に深度を書かないため、個別描画に任せます。
+        // 通常色の役割に属するManifestパス
+        for (const auto& pass : m_manifestPasses[RoleIndex(PrimaryRole())])
+        {
+            if (pass.renderState.declared
+                && (pass.renderState.blend == ShaderBlendMode::Alpha
+                    || pass.renderState.blend
+                        == ShaderBlendMode::Premultiplied))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     const ShaderProgram* LitEffect::ActiveManifestProgram(
         const bool primaryOnly) const noexcept
     {
@@ -1441,6 +1508,15 @@ namespace LamaPon
 
         if (primaryOnly)
         {
+            // 深度のまとめ描画は、通常色と同じ位置を出す輪郭以外の先頭インスタンスパスを使います。
+            if (m_instancingEnabled)
+            {
+                // 深度に使うインスタンスパス
+                if (const auto* const instanced = InstancedDepthPass())
+                {
+                    return &instanced->program;
+                }
+            }
             // 通常パスの先頭シェーダー
             const auto* const primary = ManifestPassAt(
                 PrimaryRole(),

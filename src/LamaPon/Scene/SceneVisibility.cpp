@@ -280,10 +280,8 @@ namespace
         const LamaPon::Bounds3D& bounds,
         DirectX::FXMMATRIX viewProjection) noexcept
     {
-        // 全頂点が各クリップ面外の状態
-        std::array<bool, 6> allOutside{
-            true, true, true, true, true, true
-        };
+        // ここまでの全頂点が外にあるクリップ面のビット集合。
+        unsigned outsidePlanes = 0x3fu;
         // 射影する境界の頂点
         for (const auto& corner : Corners(bounds))
         {
@@ -305,33 +303,21 @@ namespace
             {
                 return false;
             }
-            // 各クリップ面の内外を表す距離
-            const std::array distances{
-                clip.x + clip.w,
-                clip.w - clip.x,
-                clip.y + clip.w,
-                clip.w - clip.y,
-                clip.z,
-                clip.w - clip.z
-            };
-            // 内外を判定するクリップ面番号
-            for (std::size_t plane = 0;
-                plane < distances.size();
-                ++plane)
+            const unsigned cornerOutside =
+                (clip.x + clip.w < 0.0f ? 0x01u : 0u)
+                | (clip.w - clip.x < 0.0f ? 0x02u : 0u)
+                | (clip.y + clip.w < 0.0f ? 0x04u : 0u)
+                | (clip.w - clip.y < 0.0f ? 0x08u : 0u)
+                | (clip.z < 0.0f ? 0x10u : 0u)
+                | (clip.w - clip.z < 0.0f ? 0x20u : 0u);
+            outsidePlanes &= cornerOutside;
+            if (outsidePlanes == 0u)
             {
-                if (distances[plane] >= 0.0f)
-                {
-                    allOutside[plane] = false;
-                }
+                // 残りの頂点を調べても全頂点が外になる面はありません。
+                return false;
             }
         }
-        // 全頂点が外となった面の有無を返します(outside: 一つの面で全頂点が外の状態)。
-        return std::ranges::any_of(
-            allOutside,
-            [](const bool outside)
-            {
-                return outside;
-            });
+        return true;
     }
 
     struct ScreenBounds final

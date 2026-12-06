@@ -7,10 +7,12 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -121,6 +123,22 @@ namespace LamaPon
                 std::filesystem::path,
                 std::unique_ptr<GraphicsDevice::MaterialShaderEntry>>
                 skinnedMaterialShaders;
+            // 指定パスとキーワードのまま引く材質シェーダーの前段キャッシュ項目
+            struct MaterialShaderLookup final
+            {
+                // 解決済みの材質キャッシュ項目
+                GraphicsDevice::MaterialShaderEntry* entry{};
+                // パス解決とキーワード正規化を再確認する時刻
+                std::chrono::steady_clock::time_point validUntil{};
+            };
+            // 通常材質の前段キャッシュ
+            mutable std::unordered_map<std::wstring, MaterialShaderLookup>
+                materialShaderLookups;
+            // スキン材質の前段キャッシュ
+            mutable std::unordered_map<std::wstring, MaterialShaderLookup>
+                skinnedMaterialShaderLookups;
+            // 前段キャッシュの検索キーを組み立てる再利用バッファ
+            mutable std::wstring materialShaderLookupKey;
             // スプライトのシェーダーキャッシュ
             mutable std::unordered_map<
                 std::filesystem::path,

@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace LamaPon
@@ -335,11 +336,17 @@ namespace LamaPon
         friend class GraphicsDevice;
 
         // 環境描画のシェーダーと資源を生成する(device: 寿命まで借用する機器, context: 寿命まで借用する描画先, assets: 読み込み元, shaderPath: 環境HLSLのパス)。
+        // 設定で有効にする後処理のPSは作らず、初回使用時に作る。
         EnvironmentRenderer(
             ID3D11Device* device,
             ID3D11DeviceContext* context,
             AssetManager& assets,
             const std::filesystem::path& shaderPath);
+
+        // 後処理のPSを初回使用時に作って返し、失敗した入口はnullptrを返す(shader: 保持先, entryPoint: 環境HLSLの入口名)。
+        [[nodiscard]] ID3D11PixelShader* OptionalPixelShader(
+            Microsoft::WRL::ComPtr<ID3D11PixelShader>& shader,
+            const char* entryPoint);
 
         // 中立ビューの解決先を借用する(backend: 描画器の寿命まで有効なD3D11機器)。
         void AttachD3D11Backend(D3D11Backend* backend) noexcept
@@ -558,6 +565,10 @@ namespace LamaPon
         // 寿命まで借用する描画先
         ID3D11DeviceContext* m_context{};
         AssetManager* m_assets{};
+        // 後処理のPSを遅れて作る環境HLSLのパス
+        std::filesystem::path m_shaderPath;
+        // 作れなかった後処理の入口名
+        std::vector<std::string> m_failedOptionalShaders;
         std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>, 4> m_bloomPyramidShaders;
         bool m_bloomPyramidShaderFailed{};
         // 中立ビューを解決する機器

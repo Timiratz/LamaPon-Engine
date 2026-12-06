@@ -1455,11 +1455,12 @@ namespace LamaPon
                 const auto* vertexBytes =
                     reinterpret_cast<const std::uint8_t*>(
                         vertices.data());
-                primitive.cpuVertexData.assign(
+                auto cpuGeometry = std::make_shared<SkeletalCpuGeometry>();
+                cpuGeometry->vertices.assign(
                     vertexBytes,
                     vertexBytes + vertices.size() * sizeof(Vertex));
-                primitive.cpuVertexStride = sizeof(Vertex);
-                primitive.cpuIndices = indices;
+                cpuGeometry->vertexStride = sizeof(Vertex);
+                cpuGeometry->indices = indices;
                 CreateBuffer(
                     device,
                     assets,
@@ -1493,7 +1494,7 @@ namespace LamaPon
                         {
                             continue;
                         }
-                        primitive.cpuLodIndices[level] =
+                        cpuGeometry->lodIndices[level] =
                             lodLevels[level];
                         CreateBuffer(
                             device,
@@ -1653,6 +1654,7 @@ namespace LamaPon
                     primitive.embeddedTextures.emissiveFactor =
                         primitive.emissiveFactor;
                 }
+                primitive.cpuGeometry = std::move(cpuGeometry);
                 model->primitives.emplace_back(
                     std::move(primitive));
             }

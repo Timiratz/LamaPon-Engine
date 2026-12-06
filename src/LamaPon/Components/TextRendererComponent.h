@@ -50,6 +50,13 @@ namespace LamaPon
         // 設定した文字サイズをDIPで返します。
         [[nodiscard]] float FontSize() const noexcept { return m_fontSize; }
 
+        // 書体の太さを100〜950に制限して画像を更新します。
+        void SetFontWeight(int fontWeight);
+        [[nodiscard]] int FontWeight() const noexcept
+        {
+            return m_layout.fontWeight;
+        }
+
         // 描画色を変更し画像生成が保留中なら再試行します(color: アルファ乗算前のRGBA色)。
         void SetColor(const DirectX::XMFLOAT4& color);
         // アルファ乗算前の描画RGBA色を返します。

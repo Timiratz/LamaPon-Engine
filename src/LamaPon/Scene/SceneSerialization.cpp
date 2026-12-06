@@ -1951,6 +1951,8 @@ namespace
             result["text"] = text->Text();
             result["fontFamily"] = text->FontFamily();
             result["fontSize"] = text->FontSize();
+            if (text->FontWeight() != 400)
+                result["fontWeight"] = text->FontWeight();
             result["color"] = ToJson(text->Color());
             result["layoutSize"] = ToJson(text->LayoutSize());
             result["wordWrap"] = text->WordWrap();
@@ -3707,6 +3709,7 @@ namespace
                     value.value(
                         "verticalAlignment",
                         std::string("Top"))));
+            text.SetFontWeight(value.value("fontWeight", 400));
             text.SetSortOrder(
                 value.value("sortOrder", 0));
             component = &text;

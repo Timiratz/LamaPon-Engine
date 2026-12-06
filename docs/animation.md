@@ -74,6 +74,10 @@ Controller使用中はState側のClip／Loopが優先されます。
 遷移中はボーンごとの平行移動と拡縮を線形補間し、回転をクォータニオンSlerpで補間します。
 Inspectorには現在State、ブレンド中表示、Controllerに含まれるTriggerボタンが表示されます。
 
+ゲーム側が状態と時刻を持つ場合は、Controllerを付けずに `SetAnimationBlendPose(index, time, weight)` で
+現在のクリップに別クリップの姿勢を混ぜられます。時刻は秒、重みは0から1です。
+二つ目のクリップの時刻は呼び出し側が更新します。重み0を渡すか主クリップを指定し直すと混合を解除します。
+
 ControllerアセットをダブルクリックするとノードグラフEditorが開きます。
 Stateノードの移動、Entry State指定、Transition追加、Trigger／Exit Time／遷移時間、速度、ループを視覚的に編集でき、`Ctrl+S`でControllerへ保存します。
 Stateは右側のInspectorから1Dまたは2D Freeform Cartesian Blend Treeへ切り替えられます。

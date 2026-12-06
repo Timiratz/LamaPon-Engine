@@ -27,9 +27,17 @@ namespace LamaPon
 
         // コンパイルする追加マクロ一覧
         std::vector<std::string> keywords;
+        // ワーカーで生成した効果か、生成失敗の理由。
+        struct Built final
+        {
+            // 生成済みの効果
+            std::unique_ptr<LitEffect> effect;
+            // 生成失敗の理由
+            std::string error;
+        };
         // 終了時はワーカーの完了を待ってから、その参照先を解放する。
-        // 非同期コンパイルの完了待ち
-        std::future<void> warming;
+        // キャッシュにない入口を含む効果の非同期生成の完了待ち
+        std::future<Built> warming;
 
         // 標準効果で描く準備待ち
         bool pending{};

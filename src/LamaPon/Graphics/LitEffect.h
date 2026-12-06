@@ -88,6 +88,8 @@ namespace LamaPon
                 ID3D11ShaderResourceView*,
                 LitMaterial::CustomTextureCount>&
                 textures) noexcept;
+        // 物体空間のワールド行列を設定する(world: スキンのrootJointの骨のワールド行列)。SetMatricesはworldで初期化する。
+        void SetSkinRootWorld(DirectX::FXMMATRIX world) noexcept;
         // 先頭72本まで変換をコピーし、残りは維持する(transforms: 空なら更新しない行列列, count: 行列数)。
         void SetBoneTransforms(
             const DirectX::XMMATRIX* transforms,
@@ -153,6 +155,10 @@ namespace LamaPon
 
         // インスタンス用の頂点処理を持つか返す。
         [[nodiscard]] bool SupportsInstancing() const noexcept;
+        // 影の深度をインスタンスでまとめて描けるか返す。
+        // Manifestで、通常色の先頭パスと輪郭以外の先頭インスタンスパスがHS・DS・GSを持たず、
+        // 通常色パスが描画順に依存しない場合だけ真です。
+        [[nodiscard]] bool SupportsInstancedDepth() const noexcept;
         // 対応時だけインスタンス描画を有効にする(enabled: 有効化の指定)。
         void SetInstancingEnabled(const bool enabled) noexcept
         {
@@ -209,6 +215,8 @@ namespace LamaPon
         // 選択中のManifestパスを借用し、該当なしなら空を返す(role: 描画の役割)。
         [[nodiscard]] const ManifestPass* SelectedManifestPass(
             ShaderPassRole role) const noexcept;
+        // 深度のまとめ描画に使う輪郭以外の先頭インスタンスパスを借用し、なければ空を返す。
+        [[nodiscard]] const ManifestPass* InstancedDepthPass() const noexcept;
         // 現在のシェーダーを借用し、直書きHLSLなら空を返す(primaryOnly: 通常パスの先頭を強制するか)。
         [[nodiscard]] const ShaderProgram* ActiveManifestProgram(
             bool primaryOnly = false) const noexcept;
@@ -320,6 +328,8 @@ namespace LamaPon
             DirectX::XMFLOAT4 emissiveParameters{};
             // 秒・フレーム秒数・番号・予約
             DirectX::XMFLOAT4 timeParameters{};
+            // 物体空間のワールド行列。スキンはrootJointの骨、その他はworldと同じ
+            DirectX::XMFLOAT4X4 skinRootWorld{};
         };
 
         struct DirectionalConstants final

@@ -164,11 +164,11 @@ namespace LamaPon
         // 描画するモデル内の形状
         for (const auto& primitive : model.primitives)
         {
-            if (primitive.cpuVertexStride < sizeof(ImportedModelVertex)
-                || primitive.cpuVertexData.empty()
-                || primitive.cpuVertexData.size()
-                    % primitive.cpuVertexStride != 0
-                || primitive.cpuIndices.empty()
+            if (primitive.CpuGeometry().vertexStride < sizeof(ImportedModelVertex)
+                || primitive.CpuGeometry().vertices.empty()
+                || primitive.CpuGeometry().vertices.size()
+                    % primitive.CpuGeometry().vertexStride != 0
+                || primitive.CpuGeometry().indices.empty()
                 || primitive.meshNode >= globalPose.size())
             {
                 continue;
@@ -221,8 +221,8 @@ namespace LamaPon
             }
 
             // strideから求めた頂点数
-            const auto vertexCount = primitive.cpuVertexData.size()
-                / primitive.cpuVertexStride;
+            const auto vertexCount = primitive.CpuGeometry().vertices.size()
+                / primitive.CpuGeometry().vertexStride;
             // 送信する変換済み頂点の配列
             std::vector<PrimitiveRenderVertex> vertices;
             vertices.reserve(vertexCount);
@@ -233,8 +233,8 @@ namespace LamaPon
                 ImportedModelVertex source{};
                 std::memcpy(
                     &source,
-                    primitive.cpuVertexData.data()
-                        + index * primitive.cpuVertexStride,
+                    primitive.CpuGeometry().vertices.data()
+                        + index * primitive.CpuGeometry().vertexStride,
                     sizeof(source));
                 // 骨変形を反映する頂点位置
                 auto position = DirectX::XMLoadFloat3(&source.position);
@@ -301,7 +301,7 @@ namespace LamaPon
             PrimitiveDrawRequest request;
             request.shape = PrimitiveRenderShape::Procedural;
             request.vertices = vertices;
-            request.indices = primitive.cpuIndices;
+            request.indices = primitive.CpuGeometry().indices;
             DirectX::XMStoreFloat4x4(
                 &request.world,
                 meshGlobal * world);

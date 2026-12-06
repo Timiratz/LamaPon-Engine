@@ -759,6 +759,11 @@ namespace LamaPon
 
     bool ModelRendererComponent::IsAlphaBlended3D() const
     {
+        return !m_instancedThisPass && IsAlphaBlended3D(true);
+    }
+
+    bool ModelRendererComponent::IsAlphaBlended3D(const bool refreshShader) const
+    {
         // D3D12経路の使用有無
         const bool usesD3D12 = m_graphics != nullptr
             && m_graphics->ActiveRenderingApi()
@@ -778,7 +783,7 @@ namespace LamaPon
             }
         }
         // 再読込で共有効果が置き換わるため、生ポインターの参照前にキャッシュを同期する。
-        if (!usesD3D12)
+        if (!usesD3D12 && refreshShader)
         {
             const_cast<ModelRendererComponent*>(this)
                 ->RefreshShader(false);
@@ -973,6 +978,8 @@ namespace LamaPon
             ? std::min(index, AnimationCount() - 1)
             : 0;
         m_animationTime = 0.0f;
+        if (!m_animationController)
+            m_animationTransitionTime = 0.0f;
         m_cachedPoseFrame = ~std::uint64_t{};
     }
 
@@ -1205,15 +1212,12 @@ namespace LamaPon
         {
             if (m_animationIndex < AnimationCount())
             {
-                // 重み付けするクリップ
-                const auto& animation =
-                    m_model->skeletalModel
-                        ->animations[m_animationIndex];
-                samples.push_back({
-                    &animation,
-                    m_animationTime,
-                    1.0f
-                });
+                const auto& clips = m_model->skeletalModel->animations;
+                const float weight = m_nextAnimationIndex < clips.size() ? m_animationTransitionTime : 0.0f;
+                if (weight < 1.0f)
+                    samples.push_back({&clips[m_animationIndex], m_animationTime, 1.0f - weight});
+                if (weight > 0.0f)
+                    samples.push_back({&clips[m_nextAnimationIndex], m_nextAnimationTime, weight});
             }
             return;
         }
@@ -1664,6 +1668,30 @@ namespace LamaPon
             0.0f,
             AnimationDuration());
         m_cachedPoseFrame = ~std::uint64_t{};
+    }
+
+    void ModelRendererComponent::SetAnimationBlendPose(
+        const std::size_t index, const float time, const float weight) noexcept
+    {
+        if (m_animationController)
+            return;
+
+        m_animationTransitionTime = index < AnimationCount() && std::isfinite(weight)
+            ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
+        if (m_animationTransitionTime > 0.0f)
+        {
+            m_nextAnimationIndex = index;
+            m_nextAnimationTime = std::clamp(std::isfinite(time) ? time : 0.0f,
+                0.0f, m_model->skeletalModel->animations[index].duration);
+        }
+        m_cachedPoseFrame = ~std::uint64_t{};
+    }
+
+    // Resolve this entry point at run time from game modules that also support older runtimes.
+    extern "C" void LamaPonSetAnimationBlendPose(
+        ModelRendererComponent& model, std::size_t index, float time, float weight) noexcept
+    {
+        model.SetAnimationBlendPose(index, time, weight);
     }
 
     void ModelRendererComponent::AdvanceAnimation(
@@ -2495,18 +2523,21 @@ namespace LamaPon
 
     bool ModelRendererComponent::HasPreRender3DPass()
     {
+        if (m_instancedThisPass || m_wireframe
+            || !(m_material.CustomParameter(4).w > 0.0f))
+        {
+            return false;
+        }
         if (m_graphics != nullptr
             && m_graphics->ActiveRenderingApi()
                 == RenderingApi::DirectX12Experimental)
         {
             // 事前の遮蔽表示は材質を上書きするCMO・SDKMESH・VBOに限る。
-            return !m_wireframe
-                && m_materialOverrideEnabled
+            return m_materialOverrideEnabled
                 && !m_material.Shader().empty()
                 && m_model
                 && m_model->skeletalModel
                 && UsesDirectXTKModelMaterial(m_modelPath)
-                && m_material.CustomParameter(4).w > 0.0f
                 && m_graphics->PrepareMaterialShaderPasses(
                     m_material.Shader(),
                     m_material.ShaderKeywords()).occluded;
@@ -2518,11 +2549,9 @@ namespace LamaPon
             return false;
         }
         RefreshShader(false);
-        return !m_wireframe
-            && UsesCommonLit()
+        return UsesCommonLit()
             && m_effect != nullptr
-            && m_effect->HasOccludedPass()
-            && m_material.CustomParameter(4).w > 0.0f;
+            && m_effect->HasOccludedPass();
     }
 
     void ModelRendererComponent::OnPreRender3D(
@@ -2712,12 +2741,12 @@ namespace LamaPon
             // 描画対象のモデル部品
             for (const auto& primitive : model.primitives)
             {
-                if (primitive.cpuVertexStride
+                if (primitive.CpuGeometry().vertexStride
                         < sizeof(ImportedModelVertex)
-                    || primitive.cpuVertexData.empty()
-                    || primitive.cpuVertexData.size()
-                        % primitive.cpuVertexStride != 0
-                    || primitive.cpuIndices.empty()
+                    || primitive.CpuGeometry().vertices.empty()
+                    || primitive.CpuGeometry().vertices.size()
+                        % primitive.CpuGeometry().vertexStride != 0
+                    || primitive.CpuGeometry().indices.empty()
                     || primitive.meshNode
                         >= m_cachedGlobalPose.size())
                 {
@@ -2798,8 +2827,8 @@ namespace LamaPon
                 }
 
                 // CPU側の頂点数
-                const auto vertexCount = primitive.cpuVertexData.size()
-                    / primitive.cpuVertexStride;
+                const auto vertexCount = primitive.CpuGeometry().vertices.size()
+                    / primitive.CpuGeometry().vertexStride;
                 // CPUで変形した描画頂点
                 std::vector<PrimitiveRenderVertex> vertices;
                 // 骨格用の自作シェーダーではCPU側の骨格変形を省く。
@@ -2816,8 +2845,8 @@ namespace LamaPon
                     ImportedModelVertex source{};
                     std::memcpy(
                         &source,
-                        primitive.cpuVertexData.data()
-                            + index * primitive.cpuVertexStride,
+                        primitive.CpuGeometry().vertices.data()
+                            + index * primitive.CpuGeometry().vertexStride,
                         sizeof(source));
                     // 変形中の部品空間位置
                     auto position = DirectX::XMLoadFloat3(&source.position);
@@ -2888,17 +2917,17 @@ namespace LamaPon
 
                 // 詳細度を適用した頂点索引
                 std::span<const std::uint32_t> indices =
-                    primitive.cpuIndices;
+                    primitive.CpuGeometry().indices;
                 // 選択候補の詳細度段階
                 for (std::size_t level = std::min<std::size_t>(
                         lodLevel,
-                        primitive.cpuLodIndices.size());
+                        primitive.CpuGeometry().lodIndices.size());
                     level > 0;
                     --level)
                 {
-                    if (!primitive.cpuLodIndices[level - 1u].empty())
+                    if (!primitive.CpuGeometry().lodIndices[level - 1u].empty())
                     {
-                        indices = primitive.cpuLodIndices[level - 1u];
+                        indices = primitive.CpuGeometry().lodIndices[level - 1u];
                         break;
                     }
                 }
@@ -3065,8 +3094,8 @@ namespace LamaPon
                     }
                     // GPU骨格描画用の幾何要求
                     Detail::SkinnedMaterialShaderGeometry geometry;
-                    geometry.vertices = primitive.cpuVertexData;
-                    geometry.vertexStride = primitive.cpuVertexStride;
+                    geometry.vertices = primitive.CpuGeometry().vertices;
+                    geometry.vertexStride = primitive.CpuGeometry().vertexStride;
                     geometry.indices = indices;
                     geometry.bones = bones;
                     geometry.alphaPass = alpha;
@@ -3997,20 +4026,18 @@ namespace LamaPon
         const bool usesD3D12 = m_graphics != nullptr
             && m_graphics->ActiveRenderingApi()
                 == RenderingApi::DirectX12Experimental;
-        // 共有効果の能力を参照する前に世代と借用ポインターを同期する。
-        if (!usesD3D12)
-        {
-            const_cast<ModelRendererComponent*>(this)
-                ->RefreshShader(false);
-        }
-        // 従来形式・線表示・深度描画はまとめ描画の対象外とする。
+        // D3D11の影の深度パスか
+        const bool shadowDepthPass = m_graphics != nullptr
+            && !usesD3D12
+            && m_graphics->DepthPass() == DepthPassKind::Shadow;
+        // 従来形式・線表示はまとめ描画の対象外とし、深度描画はD3D11の影だけを対象にする。
         if (m_wireframe
             || m_useLegacyShading
             || m_graphics == nullptr
             || (!usesD3D12
                 && m_graphics->ActiveRenderingApi()
                     != RenderingApi::DirectX11)
-            || m_graphics->IsDepthOnlyPass()
+            || (m_graphics->IsDepthOnlyPass() && !shadowDepthPass)
             || !m_model
             || !m_model->skeletalModel
             || (usesD3D12 && UsesDirectXTKModelMaterial(m_modelPath)))
@@ -4051,18 +4078,23 @@ namespace LamaPon
         }
         else
         {
+            // 候補に残ったモデルだけ共有効果の世代を同期する。
+            const_cast<ModelRendererComponent*>(this)->RefreshShader(false);
             // 借用するまとめ描画効果
             auto* const effect = m_material.Shader().empty()
                 ? &m_graphics->Lit()
                 : m_skinnedEffect;
             if (effect == nullptr
             || effect->IsSkinned()
-            || !effect->SupportsInstancing())
+            || !effect->SupportsInstancing()
+            || (shadowDepthPass && !effect->SupportsInstancedDepth()))
             {
                 return false;
             }
             // 順序依存の合成パスの有無
             bool hasOrderDependentInstancedPass{};
+            bool hasInstancedOutline{};
+            bool hasInstancedColor{};
             // 描画パスまたはバイトの番号
             for (std::size_t index = 0;
                 index < effect->PassCount(ShaderPassRole::Instanced);
@@ -4072,6 +4104,8 @@ namespace LamaPon
                 // 対象パスの宣言描画状態
                 const auto& state = effect->SelectedPassRenderState(
                     ShaderPassRole::Instanced);
+                hasInstancedOutline |= state.instancedOutline;
+                hasInstancedColor |= !state.instancedOutline;
                 if (state.declared
                     && (state.blend == ShaderBlendMode::Alpha
                         || state.blend
@@ -4082,9 +4116,15 @@ namespace LamaPon
                 }
             }
             effect->SelectPass(ShaderPassRole::Instanced, 0);
-            if (hasOrderDependentInstancedPass
+            // 一括描画経路は未指定の上書き画像を埋込拡散色から補わない。
+            const bool hasCompleteOutlineMaterial = m_materialOverrideEnabled
+                && !m_material.AlbedoTexture().empty();
+            if (!hasInstancedColor
+                || hasOrderDependentInstancedPass
+                || (hasInstancedOutline && !hasCompleteOutlineMaterial)
                 || (effect->HasOutline()
-                && m_material.CustomParameter(3).x > 0.0f)
+                    && m_material.CustomParameter(3).x > 0.0f
+                    && !hasInstancedOutline)
                 || (effect->HasOccludedPass()
                     && m_material.CustomParameter(4).w > 0.0f))
             {
@@ -4092,19 +4132,19 @@ namespace LamaPon
             }
         }
         // 全部品が骨格なしの不透明な描画幾何か調べる(primitive: モデルの部品)。
-        return std::ranges::all_of(
+        return !IsAlphaBlended3D(false) && std::ranges::all_of(
             model.primitives,
             [usesD3D12](const SkeletalPrimitive& primitive)
             {
                 // 使用する描画APIに対応した幾何資源を確認する。
                 // 有効な描画幾何の有無
                 const bool hasGeometry = usesD3D12
-                    ? primitive.cpuVertexStride
+                    ? primitive.CpuGeometry().vertexStride
                             >= sizeof(ImportedModelVertex)
-                        && !primitive.cpuVertexData.empty()
-                        && primitive.cpuVertexData.size()
-                            % primitive.cpuVertexStride == 0u
-                        && !primitive.cpuIndices.empty()
+                        && !primitive.CpuGeometry().vertices.empty()
+                        && primitive.CpuGeometry().vertices.size()
+                            % primitive.CpuGeometry().vertexStride == 0u
+                        && !primitive.CpuGeometry().indices.empty()
                     : primitive.vertexBuffer && primitive.indexBuffer;
                 return primitive.skin < 0
                     && hasGeometry
@@ -4125,14 +4165,19 @@ namespace LamaPon
             const void* const data,
             const std::size_t byteCount) noexcept
         {
-            // 識別に使うバイト列
             const auto* const bytes = static_cast<
                 const unsigned char*>(data);
-            // 描画パスまたはバイトの番号
-            for (std::size_t index = 0;
-                // 識別に使うバイト数
-                index < byteCount;
-                ++index)
+            // 大きな材質定数配列はワード単位で混合する。
+            std::size_t index = 0;
+            for (; index + sizeof(std::uint64_t) <= byteCount;
+                index += sizeof(std::uint64_t))
+            {
+                std::uint64_t word;
+                std::memcpy(&word, bytes + index, sizeof(word));
+                hash ^= word;
+                hash *= 1099511628211ull;
+            }
+            for (; index < byteCount; ++index)
             {
                 hash ^= bytes[index];
                 hash *= 1099511628211ull;
@@ -4233,6 +4278,7 @@ namespace LamaPon
         const auto effectIdentity = reinterpret_cast<
             std::uintptr_t>(batchEffect);
         hashBytes(&effectIdentity, sizeof(effectIdentity));
+        hashBytes(&m_shaderGeneration, sizeof(m_shaderGeneration));
         return hash;
     }
 
@@ -4268,23 +4314,6 @@ namespace LamaPon
         {
             return false;
         }
-        // 借用効果を参照する前にバッチ全体を同期する。
-        // 代表描画器の同期済みフラグ
-        bool refreshedThis{};
-        // 対象のモデル描画器
-        for (auto* const component : batch)
-        {
-            if (component == nullptr)
-            {
-                return false;
-            }
-            component->RefreshShader(false);
-            refreshedThis = refreshedThis || component == this;
-        }
-        if (!refreshedThis)
-        {
-            RefreshShader(false);
-        }
         if (!CanBeInstanced())
         {
             return false;
@@ -4294,12 +4323,14 @@ namespace LamaPon
         // 同期後の描画能力とバッチ識別値を再確認する(component: 対象のモデル描画器)。
         if (std::ranges::any_of(
             batch,
-            [refreshedBatchKey](
+            [this, refreshedBatchKey](
                 const ModelRendererComponent* const component)
             {
-                return !component->CanBeInstanced()
-                    || component->InstanceBatchKey()
-                        != refreshedBatchKey;
+                return component == nullptr
+                    || (component != this
+                        && (!component->CanBeInstanced()
+                            || component->InstanceBatchKey()
+                                != refreshedBatchKey));
             }))
         {
             return false;
@@ -4309,7 +4340,35 @@ namespace LamaPon
         {
             return RenderD3D12InstancedBatch(batch, view, projection);
         }
+        return RenderD3D11InstancedBatch(batch, view, projection);
+    }
 
+    bool ModelRendererComponent::RenderShadowInstancedBatch(
+        const std::vector<ModelRendererComponent*>& batch,
+        DirectX::FXMMATRIX view,
+        DirectX::CXMMATRIX projection)
+    {
+        // 同じフレームの影パスで能力と識別値を確認済みの一覧なので、カスケードごとの再確認を省く。
+        if (batch.size() < 2
+            || m_graphics == nullptr
+            || m_graphics->ActiveRenderingApi()
+                != RenderingApi::DirectX11
+            || m_graphics->DepthPass() != DepthPassKind::Shadow
+            || !m_model
+            || !m_model->skeletalModel
+            || m_context == nullptr
+            || m_states == nullptr)
+        {
+            return false;
+        }
+        return RenderD3D11InstancedBatch(batch, view, projection);
+    }
+
+    bool ModelRendererComponent::RenderD3D11InstancedBatch(
+        const std::vector<ModelRendererComponent*>& batch,
+        DirectX::FXMMATRIX view,
+        DirectX::CXMMATRIX projection)
+    {
         using Vertex = DirectX::
             VertexPositionNormalTangentColorTextureSkinning;
         // 頂点とインスタンスの要素宣言
@@ -4368,6 +4427,12 @@ namespace LamaPon
         }
         // 借用するまとめ描画効果
         auto& effect = *selectedEffect;
+        // 影の深度だけを描くか
+        const bool depthOnly = m_graphics->IsDepthOnlyPass();
+        if (depthOnly && !effect.SupportsInstancedDepth())
+        {
+            return false;
+        }
         // 描画パスの状態復帰を管理
         const MaterialPassScope passScope{ effect, m_context };
         // まとめ描画パスの数
@@ -4413,6 +4478,31 @@ namespace LamaPon
                 m_instancedInputLayouts.push_back(std::move(layout));
             }
             effect.SelectPass(ShaderPassRole::Instanced, 0);
+        }
+        // 影の深度に使う、輪郭以外の先頭まとめ描画パスの番号
+        std::size_t depthPassIndex = instancedPassCount;
+        if (depthOnly)
+        {
+            // まとめ描画パスの番号
+            for (std::size_t passIndex = 0;
+                passIndex < instancedPassCount;
+                ++passIndex)
+            {
+                effect.SelectPass(
+                    ShaderPassRole::Instanced,
+                    passIndex);
+                if (!effect.SelectedPassRenderState(
+                        ShaderPassRole::Instanced).instancedOutline)
+                {
+                    depthPassIndex = passIndex;
+                    break;
+                }
+            }
+            effect.SelectPass(ShaderPassRole::Instanced, 0);
+            if (depthPassIndex == instancedPassCount)
+            {
+                return false;
+            }
         }
 
         // 初期ローカル姿勢
@@ -4468,6 +4558,11 @@ namespace LamaPon
         }
         effect.SetInstancingEnabled(true);
         effect.SetTessellationDrawEnabled(false);
+        // 深度パスはPSと照明を省き、インスタンスパスの頂点処理だけを使う。
+        effect.SetDepthOnlyEnabled(depthOnly);
+        const bool drawOutline = !depthOnly
+            && m_materialOverrideEnabled
+            && m_material.CustomParameter(3).x > 0.0f;
 
         // 部品を描画したかの結果
         bool drewAny{};
@@ -4630,15 +4725,25 @@ namespace LamaPon
                     {
                         break;
                     }
+                    // 影の深度は個別描画と同じく1パスだけ描く。
+                    if (depthOnly && passIndex != depthPassIndex)
+                    {
+                        continue;
+                    }
                     effect.SelectPass(
                         ShaderPassRole::Instanced,
                         passIndex);
                     context->IASetInputLayout(
                         m_instancedInputLayouts[passIndex].Get());
-                    // 対象パスの宣言描画状態
-                    const auto& renderState =
-                        effect.SelectedPassRenderState(
+                    // 対象パスの宣言描画状態。影の深度は個別描画と同じ通常色の先頭パスの状態を使う。
+                    const auto& renderState = depthOnly
+                        ? effect.ColorPassRenderState(0)
+                        : effect.SelectedPassRenderState(
                             ShaderPassRole::Instanced);
+                    if (renderState.instancedOutline && !drawOutline)
+                    {
+                        continue;
+                    }
                     if (renderState.declared)
                     {
                         ApplyImportedModelRenderState(
@@ -4762,8 +4867,8 @@ namespace LamaPon
                 }
 
                 // CPU側の頂点数
-                const auto vertexCount = primitive.cpuVertexData.size()
-                    / primitive.cpuVertexStride;
+                const auto vertexCount = primitive.CpuGeometry().vertices.size()
+                    / primitive.CpuGeometry().vertexStride;
                 // 描画用に変換する頂点列
                 std::vector<PrimitiveRenderVertex> vertices;
                 vertices.reserve(vertexCount);
@@ -4774,8 +4879,8 @@ namespace LamaPon
                     ImportedModelVertex source{};
                     std::memcpy(
                         &source,
-                        primitive.cpuVertexData.data()
-                            + index * primitive.cpuVertexStride,
+                        primitive.CpuGeometry().vertices.data()
+                            + index * primitive.CpuGeometry().vertexStride,
                         sizeof(source));
                     vertices.push_back({
                         source.position,
@@ -4784,17 +4889,17 @@ namespace LamaPon
                 }
                 // 詳細度を適用した頂点索引
                 std::span<const std::uint32_t> indices =
-                    primitive.cpuIndices;
+                    primitive.CpuGeometry().indices;
                 // 選択候補の詳細度段階
                 for (std::size_t level = std::min<std::size_t>(
                         lodLevel,
-                        primitive.cpuLodIndices.size());
+                        primitive.CpuGeometry().lodIndices.size());
                     level > 0;
                     --level)
                 {
-                    if (!primitive.cpuLodIndices[level - 1u].empty())
+                    if (!primitive.CpuGeometry().lodIndices[level - 1u].empty())
                     {
-                        indices = primitive.cpuLodIndices[level - 1u];
+                        indices = primitive.CpuGeometry().lodIndices[level - 1u];
                         break;
                     }
                 }

@@ -1222,6 +1222,8 @@ namespace LamaPon
                     continue;
                 }
                 palette.clear();
+                // 物体空間のワールド行列。スキンはrootJointの骨、その他はメッシュと同じ
+                XMMATRIX skinRootWorld = meshGlobal * ownerWorld;
                 if (primitive.skin >= 0)
                 {
                     // 使うスキンの番号
@@ -1233,6 +1235,16 @@ namespace LamaPon
                     }
                     // 適用する関節と初期姿勢
                     const auto& skin = skins[skinIndex];
+                    if (skin.rootJoint >= 0
+                        && static_cast<std::size_t>(skin.rootJoint)
+                            < resolvedGlobalPose.size())
+                    {
+                        skinRootWorld =
+                            XMLoadFloat4x4(
+                                &resolvedGlobalPose[
+                                    static_cast<std::size_t>(skin.rootJoint)])
+                            * ownerWorld;
+                    }
                     palette.reserve(skin.joints.size());
                     // メッシュ全体行列の逆行列
                     const XMMATRIX inverseMesh =
@@ -1450,6 +1462,7 @@ namespace LamaPon
                         meshGlobal * ownerWorld,
                         view,
                         projection);
+                    activeCustomEffect->SetSkinRootWorld(skinRootWorld);
                     // 輪郭・遮蔽パスも通常描画と同じ変形になるよう、両方の効果へ同じボーン行列を設定する。
                     activeCustomEffect->SetBoneTransforms(
                         palette.data(),

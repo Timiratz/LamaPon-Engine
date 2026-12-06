@@ -848,6 +848,36 @@ namespace
         }
     }
 
+    // スキンの物体空間とする骨を返す(source: 元のスキン情報)。全骨のうち補助ノードを除く階層が最も浅い骨で、
+    // 同じ深さなら後の骨を選ぶ。UnityがFBXのSkinnedMeshRenderer.rootBoneに選ぶ骨と同じになる。
+    std::ptrdiff_t SkinRootJoint(const ufbx_skin_deformer& source) noexcept
+    {
+        std::ptrdiff_t root = -1;
+        std::size_t rootDepth = 0;
+        for (std::size_t index = 0; index < source.clusters.count; ++index)
+        {
+            const auto* cluster = source.clusters.data[index];
+            if (cluster == nullptr || cluster->bone_node == nullptr)
+            {
+                continue;
+            }
+            std::size_t depth = 0;
+            for (const auto* node = cluster->bone_node->parent; node != nullptr; node = node->parent)
+            {
+                if (!node->is_scale_helper && !node->is_geometry_transform_helper)
+                {
+                    ++depth;
+                }
+            }
+            if (root < 0 || depth <= rootDepth)
+            {
+                root = static_cast<std::ptrdiff_t>(cluster->bone_node->typed_id);
+                rootDepth = depth;
+            }
+        }
+        return root;
+    }
+
     // 72ボーン以内のスキンを追加し、番号を返す(destination: 更新するモデル, source: 元のスキン情報)。
     std::ptrdiff_t AddSkin(
         LamaPon::SkeletalModel& destination,
@@ -885,6 +915,7 @@ namespace
             skin.inverseBindMatrices.push_back(
                 ToMatrix(cluster->geometry_to_bone));
         }
+        skin.rootJoint = SkinRootJoint(source);
         destination.skins.emplace_back(std::move(skin));
         return static_cast<std::ptrdiff_t>(
             destination.skins.size() - 1);
@@ -915,6 +946,7 @@ namespace
             skin.joints.push_back(cluster->bone_node->typed_id);
             skin.inverseBindMatrices.push_back(ToMatrix(cluster->geometry_to_bone));
         }
+        skin.rootJoint = SkinRootJoint(source);
         destination.skins.emplace_back(std::move(skin));
         return static_cast<std::ptrdiff_t>(destination.skins.size() - 1);
     }
@@ -1265,12 +1297,13 @@ namespace
         const auto* vertexBytes =
             reinterpret_cast<const std::uint8_t*>(
                 geometry.vertices.data());
-        primitive.cpuVertexData.assign(
+        auto cpuGeometry = std::make_shared<LamaPon::SkeletalCpuGeometry>();
+        cpuGeometry->vertices.assign(
             vertexBytes,
             vertexBytes
                 + geometry.vertices.size() * sizeof(Vertex));
-        primitive.cpuVertexStride = sizeof(Vertex);
-        primitive.cpuIndices = geometry.indices;
+        cpuGeometry->vertexStride = sizeof(Vertex);
+        cpuGeometry->indices = geometry.indices;
         primitive.hasLocalBounds =
             CalculateLocalBounds(
                 geometry.vertices,
@@ -1306,7 +1339,7 @@ namespace
                 {
                     continue;
                 }
-                primitive.cpuLodIndices[level] =
+                cpuGeometry->lodIndices[level] =
                     lodLevels[level];
                 CreateBuffer(
                     device,
@@ -1344,6 +1377,7 @@ namespace
                     primitive.inputLayout.ReleaseAndGetAddressOf()),
                 "Creating FBX input layout");
         }
+        primitive.cpuGeometry = std::move(cpuGeometry);
         return primitive;
     }
 

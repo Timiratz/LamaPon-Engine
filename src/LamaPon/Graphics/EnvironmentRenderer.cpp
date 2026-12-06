@@ -18,6 +18,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -474,6 +475,52 @@ namespace LamaPon
 
     EnvironmentRenderer::~EnvironmentRenderer() = default;
 
+    ID3D11PixelShader* EnvironmentRenderer::OptionalPixelShader(
+        Microsoft::WRL::ComPtr<ID3D11PixelShader>& shader,
+        const char* const entryPoint)
+    {
+        if (shader)
+        {
+            return shader.Get();
+        }
+        // 失敗した入口は毎フレーム作り直しません。
+        if (std::ranges::find(
+                m_failedOptionalShaders,
+                std::string_view{ entryPoint })
+            != m_failedOptionalShaders.end())
+        {
+            return nullptr;
+        }
+        try
+        {
+            // 使い始めた後処理のバイトコード
+            const auto byteCode = CompileShader(
+                *m_assets,
+                m_shaderPath,
+                entryPoint,
+                "ps_5_0");
+            ThrowIfFailed(
+                m_device->CreatePixelShader(
+                    byteCode->GetBufferPointer(),
+                    byteCode->GetBufferSize(),
+                    nullptr,
+                    shader.ReleaseAndGetAddressOf()),
+                "ID3D11Device::CreatePixelShader(post process)");
+        }
+        // 後処理を作れなかった理由
+        catch (const std::exception& exception)
+        {
+            m_failedOptionalShaders.emplace_back(entryPoint);
+            Logger::Instance().Error(
+                std::string{ "後処理シェーダーを作れませんでした: " }
+                + entryPoint
+                + ": "
+                + exception.what());
+            return nullptr;
+        }
+        return shader.Get();
+    }
+
     EnvironmentRenderer::EnvironmentRenderer(
         ID3D11Device* device,
         ID3D11DeviceContext* context,
@@ -482,6 +529,7 @@ namespace LamaPon
         : m_device(device)
         , m_context(context)
         , m_assets(&assets)
+        , m_shaderPath(shaderPath)
     {
         if (device == nullptr || context == nullptr)
         {
@@ -489,6 +537,9 @@ namespace LamaPon
                 "EnvironmentRenderer requires a Direct3D device and context.");
         }
 
+        // 常に使う空・ブルーム・色補正・コピー・環境畳み込みだけをここで作ります。
+        // 設定で有効にする後処理(輪郭・レンズフレア・FXAA・TAA・光の筋・被写界深度・
+        // モーションブラー・露出測定・AO・反射用Hi-Z)は、初回使用時にOptionalPixelShaderで作ります。
         // 全画面VSのバイトコード
         const auto vertexByteCode =
             CompileShader(assets, shaderPath, "VSMain", "vs_5_0");
@@ -498,30 +549,9 @@ namespace LamaPon
         // ブルームPSのバイトコード
         const auto bloomByteCode =
             CompileShader(assets, shaderPath, "PSBloom", "ps_5_0");
-        // 画面輪郭PSのバイトコード
-        const auto screenOutlineByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSScreenOutline",
-            "ps_5_0");
-        // レンズフレアPSのバイトコード
-        const auto lensFlareByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSScreenSpaceLensFlare",
-            "ps_5_0");
-        // 光条PSのバイトコード
-        const auto lensFlareStreakByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSLensFlareStreak",
-            "ps_5_0");
         // トーン補正PSのバイトコード
         const auto toneMapByteCode =
             CompileShader(assets, shaderPath, "PSToneMap", "ps_5_0");
-        // FXAAのバイトコード
-        const auto fxaaByteCode =
-            CompileShader(assets, shaderPath, "PSFXAA", "ps_5_0");
         // 画像コピーPSのバイトコード
         const auto copyByteCode =
             CompileShader(assets, shaderPath, "PSCopy", "ps_5_0");
@@ -530,60 +560,6 @@ namespace LamaPon
             assets,
             shaderPath,
             "PSCopyMirrorX",
-            "ps_5_0");
-        // TAAのバイトコード
-        const auto temporalByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSTemporalAntiAliasing",
-            "ps_5_0");
-        // 光の筋PSのバイトコード
-        const auto volumetricByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSVolumetricLight",
-            "ps_5_0");
-        // ぼけ準備PSのバイトコード
-        const auto depthOfFieldPrepareByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSDepthOfFieldPrepare",
-            "ps_5_0");
-        // 円形ぼかしPSのバイトコード
-        const auto depthOfFieldBlurByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSDepthOfFieldBlur",
-            "ps_5_0");
-        // ぼけ合成PSのバイトコード
-        const auto depthOfFieldCompositeByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSDepthOfFieldComposite",
-            "ps_5_0");
-        // ブレ合成PSのバイトコード
-        const auto motionBlurByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSMotionBlur",
-            "ps_5_0");
-        // 輝度測定PSのバイトコード
-        const auto luminanceByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSLuminance",
-            "ps_5_0");
-        // AO計算PSのバイトコード
-        const auto ambientOcclusionByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSAmbientOcclusion",
-            "ps_5_0");
-        // AOぼかしPSのバイトコード
-        const auto ambientOcclusionBlurByteCode = CompileShader(
-            assets,
-            shaderPath,
-            "PSAmbientOcclusionBlur",
             "ps_5_0");
         // 鏡面畳み込みPSのバイトコード
         const auto prefilterByteCode = CompileShader(
@@ -597,20 +573,6 @@ namespace LamaPon
             shaderPath,
             "PSIrradiance",
             "ps_5_0");
-        // 深度距離化PSのバイトコード
-        const auto reflectionLinearizeByteCode =
-            CompileShader(
-                assets,
-                shaderPath,
-                "PSReflectionDepthLinearize",
-                "ps_5_0");
-        // Hi-Z縮小PSのバイトコード
-        const auto reflectionDownsampleByteCode =
-            CompileShader(
-                assets,
-                shaderPath,
-                "PSReflectionDepthDownsample",
-                "ps_5_0");
         ThrowIfFailed(
             device->CreateVertexShader(
                 vertexByteCode->GetBufferPointer(),
@@ -634,41 +596,11 @@ namespace LamaPon
             "ID3D11Device::CreatePixelShader(bloom)");
         ThrowIfFailed(
             device->CreatePixelShader(
-                screenOutlineByteCode->GetBufferPointer(),
-                screenOutlineByteCode->GetBufferSize(),
-                nullptr,
-                m_screenOutlinePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(screen outline)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                lensFlareByteCode->GetBufferPointer(),
-                lensFlareByteCode->GetBufferSize(),
-                nullptr,
-                m_lensFlarePixelShader.ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(screen space lens flare)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                lensFlareStreakByteCode->GetBufferPointer(),
-                lensFlareStreakByteCode->GetBufferSize(),
-                nullptr,
-                m_lensFlareStreakPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(lens flare streak)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
                 toneMapByteCode->GetBufferPointer(),
                 toneMapByteCode->GetBufferSize(),
                 nullptr,
                 m_toneMapPixelShader.ReleaseAndGetAddressOf()),
             "ID3D11Device::CreatePixelShader(tone map)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                fxaaByteCode->GetBufferPointer(),
-                fxaaByteCode->GetBufferSize(),
-                nullptr,
-                m_fxaaPixelShader.ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(FXAA)");
         ThrowIfFailed(
             device->CreatePixelShader(
                 copyByteCode->GetBufferPointer(),
@@ -684,84 +616,6 @@ namespace LamaPon
                 m_copyMirrorPixelShader
                     .ReleaseAndGetAddressOf()),
             "ID3D11Device::CreatePixelShader(copy mirror)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                volumetricByteCode->GetBufferPointer(),
-                volumetricByteCode->GetBufferSize(),
-                nullptr,
-                m_volumetricPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(volumetric)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                temporalByteCode->GetBufferPointer(),
-                temporalByteCode->GetBufferSize(),
-                nullptr,
-                m_temporalPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(TAA)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                depthOfFieldPrepareByteCode
-                    ->GetBufferPointer(),
-                depthOfFieldPrepareByteCode->GetBufferSize(),
-                nullptr,
-                m_depthOfFieldPreparePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader"
-            "(depth of field prepare)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                depthOfFieldBlurByteCode->GetBufferPointer(),
-                depthOfFieldBlurByteCode->GetBufferSize(),
-                nullptr,
-                m_depthOfFieldBlurPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader"
-            "(depth of field blur)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                depthOfFieldCompositeByteCode
-                    ->GetBufferPointer(),
-                depthOfFieldCompositeByteCode
-                    ->GetBufferSize(),
-                nullptr,
-                m_depthOfFieldCompositePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader"
-            "(depth of field composite)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                motionBlurByteCode->GetBufferPointer(),
-                motionBlurByteCode->GetBufferSize(),
-                nullptr,
-                m_motionBlurPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(motion blur)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                luminanceByteCode->GetBufferPointer(),
-                luminanceByteCode->GetBufferSize(),
-                nullptr,
-                m_luminancePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(luminance)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                ambientOcclusionByteCode->GetBufferPointer(),
-                ambientOcclusionByteCode->GetBufferSize(),
-                nullptr,
-                m_ambientOcclusionPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(SSAO)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                ambientOcclusionBlurByteCode->GetBufferPointer(),
-                ambientOcclusionBlurByteCode->GetBufferSize(),
-                nullptr,
-                m_ambientOcclusionBlurPixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(SSAO blur)");
 
         ThrowIfFailed(
             device->CreatePixelShader(
@@ -779,26 +633,6 @@ namespace LamaPon
                 m_irradiancePixelShader
                     .ReleaseAndGetAddressOf()),
             "ID3D11Device::CreatePixelShader(irradiance)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                reflectionLinearizeByteCode
-                    ->GetBufferPointer(),
-                reflectionLinearizeByteCode
-                    ->GetBufferSize(),
-                nullptr,
-                m_reflectionLinearizePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(hi-z linearize)");
-        ThrowIfFailed(
-            device->CreatePixelShader(
-                reflectionDownsampleByteCode
-                    ->GetBufferPointer(),
-                reflectionDownsampleByteCode
-                    ->GetBufferSize(),
-                nullptr,
-                m_reflectionDownsamplePixelShader
-                    .ReleaseAndGetAddressOf()),
-            "ID3D11Device::CreatePixelShader(hi-z downsample)");
 
         m_skyBuffer =
             CreateConstantBuffer<SkyConstants>(device);
@@ -1747,7 +1581,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_screenOutlinePixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_screenOutlinePixelShader, "PSScreenOutline"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_screenOutlineBuffer.Get() };
         m_context->PSSetConstantBuffers(11, 1, buffers);
@@ -1842,7 +1676,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_lensFlarePixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_lensFlarePixelShader, "PSScreenSpaceLensFlare"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_lensFlareBuffer.Get() };
         m_context->PSSetConstantBuffers(7, 1, buffers);
@@ -1991,7 +1825,7 @@ namespace LamaPon
                 nullptr,
                 0);
             m_context->PSSetShader(
-                m_lensFlareStreakPixelShader.Get(),
+                OptionalPixelShader(m_lensFlareStreakPixelShader, "PSLensFlareStreak"),
                 nullptr,
                 0);
             m_context->PSSetConstantBuffers(7, 1, buffers);
@@ -2067,7 +1901,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_fxaaPixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_fxaaPixelShader, "PSFXAA"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_bloomBuffer.Get() };
         m_context->PSSetConstantBuffers(1, 1, buffers);
@@ -2229,7 +2063,7 @@ namespace LamaPon
             0);
 
         DrawAmbientOcclusionPass(
-            m_ambientOcclusionPixelShader.Get(),
+            OptionalPixelShader(m_ambientOcclusionPixelShader, "PSAmbientOcclusion"),
             nullptr,
             depth,
             destination,
@@ -2253,7 +2087,7 @@ namespace LamaPon
         }
         // RenderAmbientOcclusionで設定した画像サイズと射影の定数を再利用する。
         DrawAmbientOcclusionPass(
-            m_ambientOcclusionBlurPixelShader.Get(),
+            OptionalPixelShader(m_ambientOcclusionBlurPixelShader, "PSAmbientOcclusionBlur"),
             occlusion,
             depth,
             destination,
@@ -2467,7 +2301,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_temporalPixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_temporalPixelShader, "PSTemporalAntiAliasing"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_temporalBuffer.Get() };
         m_context->PSSetConstantBuffers(6, 1, buffers);
@@ -2701,7 +2535,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_volumetricPixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_volumetricPixelShader, "PSVolumetricLight"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{
             m_volumetricBuffer.Get()
@@ -2818,7 +2652,7 @@ namespace LamaPon
             0,
             0);
         DrawDepthOfFieldPass(
-            m_depthOfFieldPreparePixelShader.Get(),
+            OptionalPixelShader(m_depthOfFieldPreparePixelShader, "PSDepthOfFieldPrepare"),
             source,
             inputs.depth,
             nullptr,
@@ -2828,7 +2662,7 @@ namespace LamaPon
 
         // 準備時の半解像度定数を再利用して円形にぼかす。
         DrawDepthOfFieldPass(
-            m_depthOfFieldBlurPixelShader.Get(),
+            OptionalPixelShader(m_depthOfFieldBlurPixelShader, "PSDepthOfFieldBlur"),
             nullptr,
             nullptr,
             inputs.prepareResource,
@@ -2851,7 +2685,7 @@ namespace LamaPon
             0,
             0);
         DrawDepthOfFieldPass(
-            m_depthOfFieldCompositePixelShader.Get(),
+            OptionalPixelShader(m_depthOfFieldCompositePixelShader, "PSDepthOfFieldComposite"),
             source,
             inputs.depth,
             inputs.blurResource,
@@ -3006,7 +2840,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_motionBlurPixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_motionBlurPixelShader, "PSMotionBlur"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_motionBlurBuffer.Get() };
         m_context->PSSetConstantBuffers(9, 1, buffers);
@@ -3094,7 +2928,7 @@ namespace LamaPon
         m_context->VSSetShader(
             m_vertexShader.Get(), nullptr, 0);
         m_context->PSSetShader(
-            m_luminancePixelShader.Get(), nullptr, 0);
+            OptionalPixelShader(m_luminancePixelShader, "PSLuminance"), nullptr, 0);
         // 今回の画像処理の定数参照
         ID3D11Buffer* buffers[]{ m_luminanceBuffer.Get() };
         m_context->PSSetConstantBuffers(10, 1, buffers);
@@ -3268,7 +3102,7 @@ namespace LamaPon
         // 元のシーン深度の画像高
         const std::uint32_t height = targetState->m_height;
         runPass(
-            m_reflectionLinearizePixelShader.Get(),
+            OptionalPixelShader(m_reflectionLinearizePixelShader, "PSReflectionDepthLinearize"),
             rawDepth,
             targetState->m_reflectionDepthPyramidTargets[0].Get(),
             width,
@@ -3285,7 +3119,7 @@ namespace LamaPon
             const std::uint32_t parentHeight =
                 std::max(height >> (mip - 1), 1u);
             runPass(
-                m_reflectionDownsamplePixelShader.Get(),
+                OptionalPixelShader(m_reflectionDownsamplePixelShader, "PSReflectionDepthDownsample"),
                 targetState->m_reflectionDepthPyramidMipViews[
                     mip - 1].Get(),
                 targetState->m_reflectionDepthPyramidTargets[mip].Get(),

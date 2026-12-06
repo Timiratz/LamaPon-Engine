@@ -249,6 +249,7 @@ namespace LamaPon
         }
 
         // DDS以外は復号・ミップ生成・圧縮結果をディスクキャッシュに保存する。
+        // DDS以外の同じ内容・用途のビューは、他の参照が残る間は作り直さず共有する。
         // 画像の全ミップをD3D11へ転送する(bytes: 符号化画像, isDds: DDS形式指定, usage: 圧縮用途)。
         [[nodiscard]]
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
@@ -360,7 +361,8 @@ namespace LamaPon
             PollModelPreparation(
                 const std::filesystem::path& path,
                 std::string* error = nullptr);
-        // 準備完了を待って独立したモデル資源を作る(path: 対象モデル)。
+        // 準備完了を待って描画状態が独立したモデル資源を作る(path: 対象モデル)。
+        // DirectXTK形式以外は共有モデルの頂点・画像を借り、効果だけを個別に作る。
         [[nodiscard]] std::shared_ptr<const ModelAsset> CreateModelInstance(
             const std::filesystem::path& path);
         // 先読み経路からアニメーションを共有する(path: 対象クリップ)。
@@ -657,5 +659,13 @@ namespace LamaPon
         Microsoft::WRL::ComPtr<IDWriteFactory> m_dwriteFactory;
         // 文字画像の作成
         Microsoft::WRL::ComPtr<IWICImagingFactory> m_wicFactory;
+        // 内容・圧縮・用途が同じモデル画像のビュー共有
+        // 他の参照がなくなったビューは次の登録時に外す。
+        std::mutex m_modelTextureViewMutex;
+        // ディスクキャッシュキー別の共有ビュー
+        std::unordered_map<
+            std::uint64_t,
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>>
+            m_modelTextureViews;
     };
 }

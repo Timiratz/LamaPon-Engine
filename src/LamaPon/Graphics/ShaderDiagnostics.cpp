@@ -169,7 +169,7 @@ namespace
         const std::string_view name)
     {
         // 定数バッファの既知の識別子
-        constexpr std::array<std::string_view, 16> names{
+        constexpr std::array<std::string_view, 17> names{
             "World",
             "ViewProjection",
             "WorldInverseTranspose",
@@ -181,6 +181,7 @@ namespace
             "MaterialTextureParameters",
             "EmissiveParameters",
             "TimeParameters",
+            "SkinRootWorld",
             "Ambient",
             "LightCounts",
             "DirectionalLights",

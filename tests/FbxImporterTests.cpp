@@ -160,6 +160,21 @@ namespace
         const auto model = LamaPon::FbxImporter::Load(nullptr, nullptr, assets, path);
         Require(model && !model->animations.empty(), "An animated FBX is required.");
 
+        const auto first = assets.CreateModelInstance(path);
+        const auto second = assets.CreateModelInstance(path);
+        Require(first && second && first->skeletalModel && second->skeletalModel,
+            "FBX model instances could not be loaded.");
+        const auto& firstParts = first->skeletalModel->primitives;
+        const auto& secondParts = second->skeletalModel->primitives;
+        Require(!firstParts.empty() && firstParts.size() == secondParts.size(),
+            "FBX instances must keep the same mesh parts.");
+        for (std::size_t index = 0; index < firstParts.size(); ++index)
+        {
+            Require(firstParts[index].cpuGeometry
+                    && firstParts[index].cpuGeometry == secondParts[index].cpuGeometry,
+                "FBX instances must share their immutable CPU geometry.");
+        }
+
         ufbx_load_opts options{};
         options.target_axes = ufbx_axes_right_handed_y_up;
         options.target_unit_meters = 1.0f;
@@ -207,7 +222,7 @@ namespace
                     for (std::size_t ci = 0; ci < triangleCount * 3; ++ci)
                     {
                         while (primitiveIndex < model->primitives.size()
-                            && indexInPrimitive == model->primitives[primitiveIndex].cpuIndices.size())
+                            && indexInPrimitive == model->primitives[primitiveIndex].CpuGeometry().indices.size())
                         {
                             ++primitiveIndex;
                             indexInPrimitive = 0;
@@ -215,12 +230,12 @@ namespace
                         Require(primitiveIndex < model->primitives.size(), "Output is missing a triangle batch.");
                         const auto& primitive = model->primitives[primitiveIndex];
                         Require(primitive.meshNode == node->typed_id, "Output mesh node changed.");
-                        Require(primitive.cpuVertexStride == sizeof(Vertex), "Unexpected vertex format.");
-                        const auto index = primitive.cpuIndices[indexInPrimitive++];
-                        const auto offset = static_cast<std::size_t>(index) * primitive.cpuVertexStride;
-                        Require(offset + sizeof(Vertex) <= primitive.cpuVertexData.size(), "Vertex index is invalid.");
+                        Require(primitive.CpuGeometry().vertexStride == sizeof(Vertex), "Unexpected vertex format.");
+                        const auto index = primitive.CpuGeometry().indices[indexInPrimitive++];
+                        const auto offset = static_cast<std::size_t>(index) * primitive.CpuGeometry().vertexStride;
+                        Require(offset + sizeof(Vertex) <= primitive.CpuGeometry().vertices.size(), "Vertex index is invalid.");
                         Vertex vertex;
-                        std::memcpy(&vertex, primitive.cpuVertexData.data() + offset, sizeof(vertex));
+                        std::memcpy(&vertex, primitive.CpuGeometry().vertices.data() + offset, sizeof(vertex));
                         const auto sourceCorner = triangles[ci];
                         const auto position = ufbx_get_vertex_vec3(&mesh->vertex_position, sourceCorner);
                         Require(std::abs(vertex.position.x - position.x) < 0.0001f
@@ -276,7 +291,7 @@ namespace
                     }
                 }
                 Require(primitiveIndex < model->primitives.size()
-                    && indexInPrimitive == model->primitives[primitiveIndex].cpuIndices.size(),
+                    && indexInPrimitive == model->primitives[primitiveIndex].CpuGeometry().indices.size(),
                     "Output batch crossed a material boundary.");
                 ++primitiveIndex;
             }
@@ -420,9 +435,9 @@ namespace
                     && primitive.effect,
                 "FBX GPU resources were not created.");
             Require(
-                !primitive.cpuVertexData.empty()
-                    && primitive.cpuVertexStride > 0
-                    && !primitive.cpuIndices.empty(),
+                !primitive.CpuGeometry().vertices.empty()
+                    && primitive.CpuGeometry().vertexStride > 0
+                    && !primitive.CpuGeometry().indices.empty(),
                 "FBX CPU geometry was not retained.");
         }
 
@@ -498,12 +513,12 @@ namespace
                         right.indexBuffer.Get()),
                 "cached FBX index bytes must match");
             Require(
-                left.cpuVertexData == right.cpuVertexData
-                    && left.cpuVertexStride
-                        == right.cpuVertexStride
-                    && left.cpuIndices == right.cpuIndices
-                    && left.cpuLodIndices
-                        == right.cpuLodIndices,
+                left.CpuGeometry().vertices == right.CpuGeometry().vertices
+                    && left.CpuGeometry().vertexStride
+                        == right.CpuGeometry().vertexStride
+                    && left.CpuGeometry().indices == right.CpuGeometry().indices
+                    && left.CpuGeometry().lodIndices
+                        == right.CpuGeometry().lodIndices,
                 "cached FBX CPU geometry must match");
         }
         // キャッシュ後も同じ時刻の姿勢を再現する。

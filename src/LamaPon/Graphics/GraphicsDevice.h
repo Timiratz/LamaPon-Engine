@@ -606,13 +606,15 @@ namespace LamaPon
         [[nodiscard]] LitEffect* ShaderErrorPlaceholder(
             const bool skinned) const;
         // 非同期シェーダー準備の使用を設定します(enabled: 非同期準備の有効化)。
-        // アーカイブ資産は同期準備し、非同期の準備中は標準Litで描画を続けます。
+        // 材質効果はキャッシュ済みの成果物だけで作れればその場で作り、実コンパイルが必要なときだけワーカーで作ります。
+        // アーカイブ資産は同期準備し、非同期の準備中は標準Lit(骨変形は標準の骨変形Lit)で描画を続けます。
         void SetAsyncShaderCompilationEnabled(
             bool enabled) noexcept;
         // 非同期シェーダー準備の使用指定を返します。
         [[nodiscard]] bool
             IsAsyncShaderCompilationEnabled() const noexcept;
-        // 対象マテリアルが非同期準備中か返します(shaderPath: シェーダーのパス, keywords: 選択するキーワード)。
+        // 対象マテリアルが通常または骨変形で非同期準備中か返します(shaderPath: シェーダーのパス, keywords: 選択するキーワード)。
+        // 準備を始めるのはMaterialShaderなどの取得で、完了の反映も次の取得時です。
         [[nodiscard]] bool IsShaderCompiling(
             const std::filesystem::path& shaderPath,
             const ShaderKeywordSet& keywords = {}) const;
@@ -630,6 +632,7 @@ namespace LamaPon
             std::string& error,
             const ShaderKeywordSet& keywords = {}) const;
         // 骨変形のD3D11マテリアル効果を取得します(shaderPath: シェーダーのパス, generation: 世代番号の出力, error: 失敗理由の出力, keywords: 選択するキーワード)。
+        // 非同期準備中は標準の骨変形Lit、失敗時は用意できればマゼンタの代替効果、空パスはnullptrを返します。
         [[nodiscard]] LitEffect* SkinnedMaterialShader(
             const std::filesystem::path& shaderPath,
             std::uint64_t& generation,
