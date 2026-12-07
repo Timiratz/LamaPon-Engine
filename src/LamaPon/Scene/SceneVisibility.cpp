@@ -947,7 +947,7 @@ namespace LamaPon
             return hidden;
         }
 
-        static_cast<void>(RefreshRenderSpatialIndex());
+        // RenderWithMatrices が今回の描画用に更新した索引を使う。
         // ビューと投影を合成した行列
         const auto viewProjection = view * projection;
         // 境界が影のクリップ範囲と交わるか返します(bounds: ノードのワールド境界)。

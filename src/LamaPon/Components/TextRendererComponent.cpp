@@ -48,6 +48,16 @@ namespace LamaPon
         RefreshTexture();
     }
 
+    void TextRendererComponent::SetFontAsset(std::filesystem::path fontAsset)
+    {
+        if (m_fontAsset == fontAsset && !m_textureRefreshPending)
+        {
+            return;
+        }
+        m_fontAsset = std::move(fontAsset);
+        RefreshTexture();
+    }
+
     void TextRendererComponent::SetFontFamily(std::string fontFamily)
     {
         if (m_fontFamily == fontFamily && !m_textureRefreshPending)
@@ -142,7 +152,8 @@ namespace LamaPon
             m_text,
             m_fontFamily,
             m_fontSize,
-            m_layout);
+            m_layout,
+            m_fontAsset);
         m_textureRefreshPending = false;
     }
 

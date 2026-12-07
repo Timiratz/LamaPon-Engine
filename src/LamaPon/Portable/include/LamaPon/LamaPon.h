@@ -2585,6 +2585,11 @@ namespace LamaPon
         {
             m_fontAsset = std::move(value);
         }
+        // フォントアセットを返し、空はシステムの書体を示します。
+        [[nodiscard]] const std::filesystem::path& FontAsset() const noexcept
+        {
+            return m_fontAsset;
+        }
         // 折返し計算に使う幅と高さを設定します。
         // SetLayoutSize(value: 描画範囲寸法)
         void SetLayoutSize(DirectX::XMFLOAT2 value) noexcept

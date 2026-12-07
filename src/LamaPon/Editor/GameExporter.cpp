@@ -1963,6 +1963,33 @@ namespace LamaPon
                 "Game icon was not found",
                 gameIconSource);
         }
+        // assetsの隣のlicensesにある、ゲームが同梱する素材（フォントなど）のライセンス文です。
+        // 暗号化アーカイブへ入れず、配布物のlicensesへエンジンのライセンスと並べて置きます。
+        const auto projectLicenseDirectory =
+            assetDirectory.parent_path() / L"licenses";
+        // 配布物のlicensesへ加えるプロジェクトのライセンスファイル
+        std::vector<std::filesystem::path> projectLicenseFiles;
+        if (std::filesystem::is_directory(projectLicenseDirectory))
+        {
+            for (const auto& entry : std::filesystem::directory_iterator(
+                     projectLicenseDirectory))
+            {
+                if (!entry.is_regular_file())
+                {
+                    throw ExportError(
+                        "The project licenses folder may only contain files",
+                        entry.path());
+                }
+                if (std::filesystem::exists(
+                        runtimeDirectory / L"licenses" / entry.path().filename()))
+                {
+                    throw ExportError(
+                        "A project license file has the same name as an engine license file. Rename it",
+                        entry.path());
+                }
+                projectLicenseFiles.push_back(entry.path());
+            }
+        }
 
         // 配布フォルダーの親パス
         const auto outputParent = outputDirectory.parent_path();
@@ -2034,6 +2061,12 @@ namespace LamaPon
             std::filesystem::copy(
                 licenses, stagingDirectory / "licenses",
                 std::filesystem::copy_options::recursive);
+            for (const auto& projectLicense : projectLicenseFiles)
+            {
+                std::filesystem::copy_file(
+                    projectLicense,
+                    stagingDirectory / "licenses" / projectLicense.filename());
+            }
             std::filesystem::copy_file(
                 runtimeDirectory / "THIRD_PARTY_NOTICES.md",
                 stagingDirectory / "THIRD_PARTY_NOTICES.md");

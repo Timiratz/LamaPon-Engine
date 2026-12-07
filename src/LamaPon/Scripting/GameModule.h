@@ -12,7 +12,7 @@ namespace LamaPon
     struct CollisionEvent;
 
     // RuntimeとDLLの一致必須版
-    inline constexpr std::uint32_t GameModuleApiVersion = 83;
+    inline constexpr std::uint32_t GameModuleApiVersion = 84;
 
     // DLL側でスクリプトを生成する(owner: 存続が必要な所有物体, graphics: 借用する描画サービス, propertiesJson: 初期設定JSON)。
     using NativeScriptCreateFunction = void* (*)(

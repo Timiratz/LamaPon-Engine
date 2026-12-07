@@ -4253,12 +4253,9 @@ namespace LamaPon
                 &occlusionStrength,
                 sizeof(occlusionStrength));
             hashBytes(&emissive, sizeof(emissive));
-            hashBytes(
-                m_material.CustomParameters().data(),
-                sizeof(m_material.CustomParameters()));
-            hashBytes(
-                m_material.CustomVectors().data(),
-                sizeof(m_material.CustomVectors()));
+            // 追加値（輪郭色など）は識別値に含めない。追加値だけが違う描画器も同じバッチに残し、
+            // RenderD3D11InstancedBatchが追加値の組ごとに定数を切り替えて描く。
+            // ホバーで1体の輪郭色を変えても、同じモデルの他の描画器の描画位置（輪郭の重なり順）が変わらない。
             hashPath(m_material.AlbedoTexture());
             hashPath(m_material.NormalTexture());
             hashPath(m_material.RoughnessTexture());
@@ -4560,9 +4557,39 @@ namespace LamaPon
         effect.SetTessellationDrawEnabled(false);
         // 深度パスはPSと照明を省き、インスタンスパスの頂点処理だけを使う。
         effect.SetDepthOnlyEnabled(depthOnly);
-        const bool drawOutline = !depthOnly
-            && m_materialOverrideEnabled
-            && m_material.CustomParameter(3).x > 0.0f;
+        // 追加値だけが異なる描画器の組（バッチ識別値は追加値を含まない）
+        struct ParameterGroup final
+        {
+            // 組の追加値を持つ描画器
+            const ModelRendererComponent* source;
+            // 組のインスタンスの開始番号
+            UINT start;
+            // 組のインスタンス数
+            UINT count;
+        };
+        // 2つの描画器の追加値と追加ベクトルが同じか調べる(a, b: 比べる描画器)。
+        const auto sameCustomValues = [](
+            const ModelRendererComponent& a,
+            const ModelRendererComponent& b) noexcept
+        {
+            return &a == &b
+                || (std::memcmp(
+                        a.m_material.CustomParameters().data(),
+                        b.m_material.CustomParameters().data(),
+                        sizeof(a.m_material.CustomParameters())) == 0
+                    && std::memcmp(
+                        a.m_material.CustomVectors().data(),
+                        b.m_material.CustomVectors().data(),
+                        sizeof(a.m_material.CustomVectors())) == 0);
+        };
+        // 組の材質で輪郭を描くか調べる(group: 対象の組)。
+        const auto groupDrawsOutline = [this, depthOnly](
+            const ParameterGroup& group) noexcept
+        {
+            return !depthOnly
+                && m_materialOverrideEnabled
+                && group.source->m_material.CustomParameter(3).x > 0.0f;
+        };
 
         // 部品を描画したかの結果
         bool drewAny{};
@@ -4571,11 +4598,61 @@ namespace LamaPon
             lodLevel < lodBatches.size();
             ++lodLevel)
         {
-            // 同じ詳細度のモデル描画器
-            const auto& components = lodBatches[lodLevel];
-            if (components.empty())
+            if (lodBatches[lodLevel].empty())
             {
                 continue;
+            }
+            // 同じ詳細度のモデル描画器を追加値の組ごとに並べたもの。組が1つなら元の順のまま。
+            std::vector<ModelRendererComponent*> components;
+            components.reserve(lodBatches[lodLevel].size());
+            // 追加値の組
+            std::vector<ParameterGroup> groups;
+            if (!m_materialOverrideEnabled)
+            {
+                // 上書きなしでは部品の埋込材質で描き、追加値を渡さない。
+                components = lodBatches[lodLevel];
+                groups.push_back({
+                    this,
+                    0u,
+                    static_cast<UINT>(components.size()) });
+            }
+            else
+            {
+                // 組ごとの描画器
+                std::vector<std::vector<ModelRendererComponent*>> members;
+                // 組へ振り分ける描画器
+                for (auto* const component : lodBatches[lodLevel])
+                {
+                    // 同じ追加値の組
+                    const auto found = std::ranges::find_if(
+                        members,
+                        [&](const std::vector<ModelRendererComponent*>& group)
+                        {
+                            return sameCustomValues(
+                                *group.front(),
+                                *component);
+                        });
+                    if (found != members.end())
+                    {
+                        found->push_back(component);
+                    }
+                    else
+                    {
+                        members.push_back({ component });
+                    }
+                }
+                // 並べる組
+                for (const auto& group : members)
+                {
+                    groups.push_back({
+                        group.front(),
+                        static_cast<UINT>(components.size()),
+                        static_cast<UINT>(group.size()) });
+                    components.insert(
+                        components.end(),
+                        group.begin(),
+                        group.end());
+                }
             }
             // 描画するモデル部品
             for (const auto& primitive : model.primitives)
@@ -4740,7 +4817,8 @@ namespace LamaPon
                         ? effect.ColorPassRenderState(0)
                         : effect.SelectedPassRenderState(
                             ShaderPassRole::Instanced);
-                    if (renderState.instancedOutline && !drawOutline)
+                    if (renderState.instancedOutline
+                        && std::ranges::none_of(groups, groupDrawsOutline))
                     {
                         continue;
                     }
@@ -4766,14 +4844,28 @@ namespace LamaPon
                                 ? m_states->CullNone()
                                 : m_states->CullClockwise());
                     }
-                    effect.Apply(context);
-                    context->DrawIndexedInstanced(
-                        indexCount,
-                        static_cast<UINT>(instances.size()),
-                        0,
-                        0,
-                        0);
-                    drewAny = true;
+                    // 追加値の組ごとに定数を切り替え、組のインスタンス範囲だけを描く。
+                    for (const auto& group : groups)
+                    {
+                        if (renderState.instancedOutline
+                            && !groupDrawsOutline(group))
+                        {
+                            continue;
+                        }
+                        if (m_materialOverrideEnabled)
+                        {
+                            // 追加値以外はバッチ識別値で全員同じ
+                            effect.SetMaterial(group.source->m_material);
+                        }
+                        effect.Apply(context);
+                        context->DrawIndexedInstanced(
+                            indexCount,
+                            group.count,
+                            0,
+                            0,
+                            group.start);
+                        drewAny = true;
+                    }
                 }
             }
         }

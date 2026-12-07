@@ -26,6 +26,7 @@
 
 #include <d2d1.h>
 #include <dwrite.h>
+#include <dwrite_3.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -1138,6 +1139,13 @@ namespace LamaPon
     AssetManager::~AssetManager()
     {
         QuiesceGraphicsWork();
+        // 書体集合を先に解放してから、共有ファクトリーに登録した読み込み口を外す。
+        m_fontFileCollections.clear();
+        if (m_fontFileLoader && m_dwriteFactory)
+        {
+            m_dwriteFactory->UnregisterFontFileLoader(
+                m_fontFileLoader.Get());
+        }
     }
 
     void AssetManager::QuiesceGraphicsWork() noexcept
@@ -3181,16 +3189,153 @@ namespace LamaPon
         return asset;
     }
 
+    IDWriteFontCollection* AssetManager::FontFileCollectionFor(
+        const std::filesystem::path& fontAsset,
+        std::wstring& familyName)
+    {
+        // 解決済みパスのキー
+        const auto key = MakeCacheKey(ResolvePath(fontAsset));
+        auto found = m_fontFileCollections.find(key);
+        if (found == m_fontFileCollections.end())
+        {
+            // 新しく作る書体集合(失敗時はnullptrのまま登録して警告を繰り返さない)
+            FontFileCollection entry;
+            try
+            {
+                // メモリ上のフォントファイルを扱えるファクトリー(Windows 10 1709以降)
+                Microsoft::WRL::ComPtr<IDWriteFactory5> factory;
+                ThrowIfFailed(
+                    m_dwriteFactory.As(&factory),
+                    "IDWriteFactory5");
+                if (!m_fontFileLoader)
+                {
+                    // 共有ファクトリーへ一度だけ登録する読み込み口
+                    Microsoft::WRL::ComPtr<IDWriteInMemoryFontFileLoader> loader;
+                    ThrowIfFailed(
+                        factory->CreateInMemoryFontFileLoader(
+                            loader.GetAddressOf()),
+                        "IDWriteFactory5::CreateInMemoryFontFileLoader");
+                    ThrowIfFailed(
+                        factory->RegisterFontFileLoader(loader.Get()),
+                        "IDWriteFactory::RegisterFontFileLoader");
+                    m_fontFileLoader = loader;
+                }
+                Microsoft::WRL::ComPtr<IDWriteInMemoryFontFileLoader> loader;
+                ThrowIfFailed(
+                    m_fontFileLoader.As(&loader),
+                    "IDWriteInMemoryFontFileLoader");
+                // アーカイブ・先読みにも対応したフォントファイルの内容
+                const auto bytes = ReadFileBytes(fontAsset);
+                if (bytes.empty())
+                {
+                    throw std::runtime_error("ファイルが空です");
+                }
+                // 所有者を渡さず、読み込み口に内容を複製させたフォントファイル
+                Microsoft::WRL::ComPtr<IDWriteFontFile> file;
+                ThrowIfFailed(
+                    loader->CreateInMemoryFontFileReference(
+                        factory.Get(),
+                        bytes.data(),
+                        static_cast<UINT32>(bytes.size()),
+                        nullptr,
+                        file.GetAddressOf()),
+                    "IDWriteInMemoryFontFileLoader::CreateInMemoryFontFileReference");
+                Microsoft::WRL::ComPtr<IDWriteFontSetBuilder1> builder;
+                ThrowIfFailed(
+                    factory->CreateFontSetBuilder(builder.GetAddressOf()),
+                    "IDWriteFactory5::CreateFontSetBuilder");
+                ThrowIfFailed(
+                    builder->AddFontFile(file.Get()),
+                    "IDWriteFontSetBuilder1::AddFontFile");
+                Microsoft::WRL::ComPtr<IDWriteFontSet> fontSet;
+                ThrowIfFailed(
+                    builder->CreateFontSet(fontSet.GetAddressOf()),
+                    "IDWriteFontSetBuilder::CreateFontSet");
+                Microsoft::WRL::ComPtr<IDWriteFontCollection1> collection;
+                ThrowIfFailed(
+                    factory->CreateFontCollectionFromFontSet(
+                        fontSet.Get(),
+                        collection.GetAddressOf()),
+                    "IDWriteFactory3::CreateFontCollectionFromFontSet");
+                if (collection->GetFontFamilyCount() == 0)
+                {
+                    throw std::runtime_error("書体が含まれていません");
+                }
+                // ファイル先頭の書体
+                Microsoft::WRL::ComPtr<IDWriteFontFamily> family;
+                ThrowIfFailed(
+                    collection->GetFontFamily(0, family.GetAddressOf()),
+                    "IDWriteFontCollection::GetFontFamily");
+                Microsoft::WRL::ComPtr<IDWriteLocalizedStrings> names;
+                ThrowIfFailed(
+                    family->GetFamilyNames(names.GetAddressOf()),
+                    "IDWriteFontFamily::GetFamilyNames");
+                // 英語名を優先し、無ければ先頭の言語の名前を使う
+                UINT32 nameIndex = 0;
+                BOOL exists = FALSE;
+                if (FAILED(names->FindLocaleName(L"en-us", &nameIndex, &exists))
+                    || !exists)
+                {
+                    nameIndex = 0;
+                }
+                UINT32 length = 0;
+                ThrowIfFailed(
+                    names->GetStringLength(nameIndex, &length),
+                    "IDWriteLocalizedStrings::GetStringLength");
+                entry.firstFamily.resize(length + 1);
+                ThrowIfFailed(
+                    names->GetString(
+                        nameIndex,
+                        entry.firstFamily.data(),
+                        length + 1),
+                    "IDWriteLocalizedStrings::GetString");
+                entry.firstFamily.resize(length);
+                entry.collection = collection;
+            }
+            catch (const std::exception& exception)
+            {
+                Logger::Instance().Warning(
+                    "フォントファイル「" + PathToUtf8(fontAsset)
+                    + "」を読み込めませんでした。システムの書体で描きます: "
+                    + exception.what());
+            }
+            found = m_fontFileCollections.emplace(
+                key,
+                std::move(entry)).first;
+        }
+        if (!found->second.collection)
+        {
+            return nullptr;
+        }
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        if (familyName.empty()
+            || FAILED(found->second.collection->FindFamilyName(
+                familyName.c_str(),
+                &index,
+                &exists))
+            || !exists)
+        {
+            familyName = found->second.firstFamily;
+        }
+        return found->second.collection.Get();
+    }
+
     std::shared_ptr<const TextTextureAsset> AssetManager::LoadTextTexture(
         const std::string_view text,
         const std::string_view fontFamily,
         const float fontSize,
-        const TextLayoutOptions& layout)
+        const TextLayoutOptions& layout,
+        const std::filesystem::path& fontAsset)
     {
         // UTF16の表示文字列
         const std::wstring wideText = Utf8ToWide(text);
         // UTF16の書体名
         const std::wstring wideFontFamily = Utf8ToWide(fontFamily);
+        // 書体を探すフォントファイルのキー(空はシステムの書体)
+        const std::wstring fontAssetKey = fontAsset.empty()
+            ? std::wstring{}
+            : MakeCacheKey(ResolvePath(fontAsset));
         const int fontWeight = std::clamp<int>(layout.fontWeight, 100, 950);
         // 文字配置の制約横幅
         const float layoutWidth = std::clamp(layout.size.x, 0.0f, 4096.0f);
@@ -3206,8 +3351,14 @@ namespace LamaPon
         const float maximumHeight = constrainedHeight ? layoutHeight : 4096.0f;
 
 
-        // 文字と書体・配置の再利用キー
-        std::wstring cacheKey = wideFontFamily;
+        // 文字と書体・配置の再利用キー(フォントファイルを先頭に置き、無効化で探せるようにする)
+        std::wstring cacheKey;
+        if (!fontAssetKey.empty())
+        {
+            cacheKey = fontAssetKey;
+            cacheKey += L'\x1e';
+        }
+        cacheKey += wideFontFamily;
         cacheKey += L'\x1f';
         cacheKey += std::to_wstring(fontSize);
         cacheKey += L',';
@@ -3235,12 +3386,20 @@ namespace LamaPon
             return existing->second.asset;
         }
 
+        // 描く書体名(フォントファイルに無ければファイル先頭の書体名になる)
+        std::wstring familyName = wideFontFamily.empty()
+            ? std::wstring{ L"Yu Gothic UI" }
+            : wideFontFamily;
+        // フォントファイルの書体集合(空・失敗時はシステムの書体集合)
+        IDWriteFontCollection* const collection = fontAsset.empty()
+            ? nullptr
+            : FontFileCollectionFor(fontAsset, familyName);
         // 文字の書式設定
         Microsoft::WRL::ComPtr<IDWriteTextFormat> textFormat;
         ThrowIfFailed(
             m_dwriteFactory->CreateTextFormat(
-                wideFontFamily.empty() ? L"Yu Gothic UI" : wideFontFamily.c_str(),
-                nullptr,
+                familyName.c_str(),
+                collection,
                 static_cast<DWRITE_FONT_WEIGHT>(fontWeight),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
@@ -3616,6 +3775,7 @@ namespace LamaPon
         m_textCache.clear();
         m_textCacheBytes = 0;
         m_textCacheBudgetWarningIssued = false;
+        m_fontFileCollections.clear();
         m_animationCache.clear();
         m_animatorControllerCache.clear();
         m_dataAssetCache.clear();
@@ -3635,6 +3795,27 @@ namespace LamaPon
             // アセットの再利用キー
             const auto cacheKey =
                 MakeCacheKey(cachePath);
+            // フォントファイルなら書体集合と、それで描いた文字画像を捨てる。
+            if (m_fontFileCollections.erase(cacheKey) > 0)
+            {
+                // このフォントファイルで描いた文字画像のキーの先頭
+                const std::wstring prefix = cacheKey + L'\x1e';
+                for (auto entry = m_textCache.begin();
+                    entry != m_textCache.end();)
+                {
+                    if (entry->first.starts_with(prefix))
+                    {
+                        m_textCacheBytes -= std::min(
+                            m_textCacheBytes,
+                            entry->second.bytes);
+                        entry = m_textCache.erase(entry);
+                    }
+                    else
+                    {
+                        ++entry;
+                    }
+                }
+            }
             {
                 // パス世代更新と転送待ちの除去を一括で行い、新世代の転送を維持する。
                 // 世代更新と公開の一括排他
