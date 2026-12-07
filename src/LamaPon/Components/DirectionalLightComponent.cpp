@@ -58,7 +58,7 @@ namespace LamaPon
         m_shadowDistance = std::clamp(
             distance,
             2.0f,
-            100.0f);
+            1000.0f);
     }
 
     void DirectionalLightComponent::SetShadowBias(
@@ -104,6 +104,21 @@ namespace LamaPon
             value,
             0.0f,
             1.0f);
+    }
+
+    void DirectionalLightComponent::SetShadowCascadeSplits(
+        const std::array<float, 3>& splits) noexcept
+    {
+        // 設定する境界の番号
+        for (std::size_t index = 0;
+            index < splits.size();
+            ++index)
+        {
+            m_shadowCascadeSplits[index] = std::clamp(
+                splits[index],
+                0.0f,
+                1.0f);
+        }
     }
 
     void DirectionalLightComponent::SetAngularDiameterDegrees(

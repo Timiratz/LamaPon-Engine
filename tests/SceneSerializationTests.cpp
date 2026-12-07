@@ -520,7 +520,7 @@ int RunTest(const std::string_view suite)
             0.004f,
             0.7f,
             3u,
-            0.72f);
+            0.72f).SetShadowCascadeSplits({ 0.1f, 0.35f, 0.0f });
         root.AddComponent<LamaPon::PointLightComponent>(
             DirectX::XMFLOAT3{ 0.4f, 0.7f, 1.0f },
             4.5f,
@@ -867,7 +867,8 @@ int RunTest(const std::string_view suite)
             DirectX::XMFLOAT2{ 320.0f, 96.0f },
             true,
             LamaPon::TextHorizontalAlignment::Center,
-            LamaPon::TextVerticalAlignment::Bottom);
+            LamaPon::TextVerticalAlignment::Bottom)
+            .SetFontAsset("fonts/Example-Medium.ttf");
 
         // cameraObject: 保存元sceneのcamera GameObject。
         auto& cameraObject = source.CreateGameObject("カメラ");
@@ -1684,7 +1685,16 @@ int RunTest(const std::string_view suite)
                 && loadedLight->ShadowCascadeCount() == 3u
                 && NearlyEqual(
                     loadedLight->ShadowSplitLambda(),
-                    0.72f),
+                    0.72f)
+                && NearlyEqual(
+                    loadedLight->ShadowCascadeSplits()[0],
+                    0.1f)
+                && NearlyEqual(
+                    loadedLight->ShadowCascadeSplits()[1],
+                    0.35f)
+                && NearlyEqual(
+                    loadedLight->ShadowCascadeSplits()[2],
+                    0.0f),
             "DirectionalLight shadow settings were not restored.");
         // loadedPointLight: 読み込み後のlight component。
         const auto* loadedPointLight =
@@ -2273,6 +2283,9 @@ int RunTest(const std::string_view suite)
                 && NearlyEqual(text->LayoutSize().y, 96.0f),
             "Text layout size was not restored.");
         Require(text->WordWrap(), "Text word wrapping was not restored.");
+        Require(
+            text->FontAsset() == std::filesystem::path("fonts/Example-Medium.ttf"),
+            "Text font asset was not restored.");
         Require(
             text->HorizontalAlignment()
                 == LamaPon::TextHorizontalAlignment::Center,

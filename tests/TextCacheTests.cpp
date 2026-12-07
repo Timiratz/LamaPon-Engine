@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -239,6 +240,56 @@ namespace
             assets.CachedTextBytes() == 0,
             "Clear must reset the byte accounting");
     }
+
+    // フォントファイルから書体を探し、無い書体名や読めないファイルを補うことを確認
+    void TestFontAssetUsesTheFileCollection()
+    {
+        // テスト用WARP device
+        const auto gpu = CreateWarpDevice();
+        // text textureを作成・保持する資産管理
+        LamaPon::AssetManager assets(
+            gpu.device.Get(),
+            gpu.context.Get());
+        // Windowsに必ずある等幅フォント(ファイル先頭の書体はConsolas)
+        const std::filesystem::path consolas = "C:/Windows/Fonts/consola.ttf";
+
+        // ファイル内の書体名で描いた画像
+        const auto named = assets.LoadTextTexture(
+            "iiii", "Consolas", 40.0f, {}, consolas);
+        // ファイルに無い書体名で描いた画像(先頭の書体で描く)
+        const auto missingName = assets.LoadTextTexture(
+            "iiii", "Not In This File", 40.0f, {}, consolas);
+        // ファイルを指定しない同じ書体名(システムの既定書体で描く)
+        const auto systemFallback = assets.LoadTextTexture(
+            "iiii", "Not In This File", 40.0f);
+        Require(
+            named && missingName && systemFallback,
+            "font file text textures must be created");
+        Require(
+            missingName->width == named->width,
+            "a family missing from the font file must use the file's first family");
+        Require(
+            systemFallback->width != named->width,
+            "the font file must be used instead of the system fallback");
+        Require(
+            assets.CachedTextCount() == 3,
+            "the font file must be part of the cache key");
+
+        // 読めないファイルはシステムの書体で描く
+        const auto broken = assets.LoadTextTexture(
+            "iiii", "Yu Gothic UI", 40.0f, {}, "missing/none.ttf");
+        const auto system = assets.LoadTextTexture(
+            "iiii", "Yu Gothic UI", 40.0f);
+        Require(
+            broken && system && broken->width == system->width,
+            "an unreadable font file must fall back to the system family");
+
+        // 無効化するとファイルで描いた画像だけを捨てる
+        assets.Invalidate(consolas);
+        Require(
+            assets.CachedTextCount() == 3,
+            "invalidating a font file must drop only its text entries");
+    }
 }
 
 // TextTexture cache hit・上限退避・clear処理を検証します。
@@ -257,6 +308,7 @@ int main()
         TestBudgetEvictsUnusedEntries();
         TestReferencedEntriesSurvive();
         TestClearResetsAccounting();
+        TestFontAssetUsesTheFileCollection();
     }
     // テスト例外を標準エラーと失敗終了コードへ変換
     catch (const std::exception& error)

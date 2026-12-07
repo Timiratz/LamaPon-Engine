@@ -5,6 +5,7 @@
 
 #include <DirectXMath.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -43,6 +44,15 @@ namespace LamaPon
         [[nodiscard]] const std::string& FontFamily() const noexcept
         {
             return m_fontFamily;
+        }
+
+        // 書体を探すフォントファイルを設定して画像を更新します(fontAsset: アセットルート基準のTTF・OTF・TTCで、空はシステムの書体)。
+        // ファイルに書体名が無ければファイル先頭の書体で描き、読めなければ警告してシステムの書体で描きます。
+        void SetFontAsset(std::filesystem::path fontAsset);
+        // 書体を探すフォントファイルを返し、空はシステムの書体を示します。
+        [[nodiscard]] const std::filesystem::path& FontAsset() const noexcept
+        {
+            return m_fontAsset;
         }
 
         // 文字サイズを1以上に制限して画像を更新します(fontSize: 文字サイズDIP)。
@@ -129,6 +139,8 @@ namespace LamaPon
         std::string m_text;
         // UTF-8書体名
         std::string m_fontFamily;
+        // 書体を探すフォントファイル(空はシステムの書体)
+        std::filesystem::path m_fontAsset;
         // 文字サイズDIP
         float m_fontSize;
         // アルファ乗算前の描画RGBA

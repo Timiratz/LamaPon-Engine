@@ -4,6 +4,7 @@
 
 #include <DirectXMath.h>
 
+#include <array>
 #include <cstdint>
 
 namespace LamaPon
@@ -51,7 +52,7 @@ namespace LamaPon
             return m_castsShadows;
         }
 
-        // 影の距離を2〜100に制限して設定します(distance: ワールド距離)。
+        // 影の距離を2〜1000に制限して設定します(distance: ワールド距離)。
         void SetShadowDistance(float distance) noexcept;
         // 影の到達距離をワールド単位で返します。
         [[nodiscard]] float ShadowDistance() const noexcept
@@ -101,6 +102,19 @@ namespace LamaPon
             return m_shadowSplitLambda;
         }
 
+        // 影の分割境界を、影距離に対する比率で設定します(splits: 1〜3番目の境界の比率)。
+        // 各値は0〜1に制限します。使う分割数の境界が0より大きく1未満で、順に増えているときだけ使います。
+        // それ以外(既定のすべて0を含む)は、対数分割比率で境界を決めます。
+        // 4分割で{ 0.0667, 0.2, 0.4667 }とすると、Unityの既定の4分割と同じ境界になります。
+        void SetShadowCascadeSplits(
+            const std::array<float, 3>& splits) noexcept;
+        // 影の分割境界の比率を返します。すべて0なら対数分割比率を使います。
+        [[nodiscard]] const std::array<float, 3>&
+            ShadowCascadeSplits() const noexcept
+        {
+            return m_shadowCascadeSplits;
+        }
+
         // 見かけの直径を0〜20度に制限して設定します(degrees: 角直径度)。
         void SetAngularDiameterDegrees(float degrees) noexcept;
         // 光源の見かけの角直径を度で返します。
@@ -139,5 +153,7 @@ namespace LamaPon
         // DLLのメンバー位置の互換性のため末尾配置を維持します。
         // 光源の角直径度
         float m_angularDiameterDegrees{ 0.53f };
+        // 影距離に対する分割境界の比率(すべて0なら対数分割比率を使います)
+        std::array<float, 3> m_shadowCascadeSplits{};
     };
 }

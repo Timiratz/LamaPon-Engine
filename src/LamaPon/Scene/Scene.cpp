@@ -1065,8 +1065,9 @@ namespace
         std::size_t count{};
     };
 
-    // 視錐台を分割し位置をテクセルへ合わせた影行列を作ります(cameraView: カメラビュー, cameraProjection: カメラ投影, lightDirection: 非零の光進行方向, shadowDistance: 影距離, requestedCascadeCount: 分割数, splitLambda: 対数分割率, shadowResolution: 影解像度)。
+    // 視錐台を分割し位置をテクセルへ合わせた影行列を作ります(cameraView: カメラビュー, cameraProjection: カメラ投影, lightDirection: 非零の光進行方向, shadowDistance: 影距離, requestedCascadeCount: 分割数, splitLambda: 対数分割率, splitRatios: 影距離に対する分割境界の比率, shadowResolution: 影解像度)。
     // 入力は有限で、カメラのビューと投影行列は可逆である必要があります。
+    // 使う境界の比率が0より大きく1未満で順に増えているときは比率で、それ以外は対数分割率で境界を決めます。
     DirectionalShadowMatrices BuildDirectionalShadowMatrices(
         DirectX::FXMMATRIX cameraView,
         DirectX::CXMMATRIX cameraProjection,
@@ -1074,6 +1075,7 @@ namespace
         const float shadowDistance,
         const std::size_t requestedCascadeCount,
         const float splitLambda,
+        const std::array<float, 3>& splitRatios,
         const std::uint32_t shadowResolution) noexcept
     {
         using namespace DirectX;
@@ -1131,6 +1133,24 @@ namespace
             splitLambda,
             0.0f,
             1.0f);
+        // 指定された境界の比率を使えるかどうか
+        bool usesSplitRatios = cascadeCount > 1;
+        // 直前の境界の比率
+        float previousRatio = 0.0f;
+        // 確認する境界の番号
+        for (std::size_t boundaryIndex = 0;
+            boundaryIndex + 1 < cascadeCount;
+            ++boundaryIndex)
+        {
+            // 確認する境界の比率
+            const float ratio = splitRatios[boundaryIndex];
+            if (!(ratio > previousRatio && ratio < 1.0f))
+            {
+                usesSplitRatios = false;
+                break;
+            }
+            previousRatio = ratio;
+        }
 
         // 分割ごとの影行列と距離
         DirectionalShadowMatrices result;
@@ -1156,11 +1176,20 @@ namespace
                 cameraNear
                 + (maximumDistance - cameraNear)
                     * fraction;
-            // 混合後の分割境界距離
-            const float splitDistance = std::lerp(
-                uniformSplit,
-                logarithmicSplit,
-                lambda);
+            // 指定比率の境界距離。最後の分割は影距離で終えます。
+            const float ratioSplit =
+                cascadeIndex + 1 < cascadeCount
+                    ? cameraNear
+                        + (maximumDistance - cameraNear)
+                            * splitRatios[cascadeIndex]
+                    : maximumDistance;
+            // 指定比率、または混合後の分割境界距離
+            const float splitDistance = usesSplitRatios
+                ? ratioSplit
+                : std::lerp(
+                    uniformSplit,
+                    logarithmicSplit,
+                    lambda);
 
             // 分割視錐台のワールド頂点
             std::array<XMVECTOR, 8> corners;
@@ -1939,8 +1968,9 @@ namespace LamaPon
                         dynamic_cast<const DirectionalLightComponent*>(
                             sourceComponent.get()))
                     {
-                        duplicateComponent =
-                            &duplicate.AddComponent<
+                        // 設定を引き継ぐ平行光源
+                        auto& duplicateDirectionalLight =
+                            duplicate.AddComponent<
                                 DirectionalLightComponent>(
                                 directionalLight->Color(),
                                 directionalLight->Intensity(),
@@ -1951,6 +1981,12 @@ namespace LamaPon
                                 directionalLight->ShadowStrength(),
                                 directionalLight->ShadowCascadeCount(),
                                 directionalLight->ShadowSplitLambda());
+                        // コンストラクターに無い設定は追加後に引き継ぎます。
+                        duplicateDirectionalLight.SetShadowCascadeSplits(
+                            directionalLight->ShadowCascadeSplits());
+                        duplicateDirectionalLight.SetAngularDiameterDegrees(
+                            directionalLight->AngularDiameterDegrees());
+                        duplicateComponent = &duplicateDirectionalLight;
                     }
                     // 複製元の点光源
                     else if (const auto* pointLight =
@@ -2856,6 +2892,7 @@ namespace LamaPon
                                 text->HorizontalAlignment(),
                                 text->VerticalAlignment());
                         duplicateText.SetFontWeight(text->FontWeight());
+                        duplicateText.SetFontAsset(text->FontAsset());
                         duplicateText.SetSortOrder(
                             text->SortOrder());
                         duplicateComponent = &duplicateText;
@@ -7092,6 +7129,11 @@ namespace LamaPon
         {
             m_visibilityStats = visibility.stats;
         }
+        else if (m_frustumCullingEnabled && m_graphics.Settings().shadowsEnabled)
+        {
+            // ベイクでは通常の可視判定を省くので、影用の索引だけを更新する。
+            static_cast<void>(RefreshRenderSpatialIndex());
+        }
 
         // ベイク中の反射再帰と前回の影の流用を防ぐため、反射・影のフレーム情報を消します。
         m_volumetricFrame = {};
@@ -7211,6 +7253,7 @@ namespace LamaPon
                                 CascadeCount())
                     }),
                     shadowLight->ShadowSplitLambda(),
+                    shadowLight->ShadowCascadeSplits(),
                     m_graphics.Shadows().Resolution());
 
             // 影を参照しない深度パス用照明

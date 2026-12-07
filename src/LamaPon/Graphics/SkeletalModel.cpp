@@ -1664,13 +1664,18 @@ namespace LamaPon
                     0);
                 context->IASetPrimitiveTopology(
                     D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                // 輪郭・遮蔽パスの有効値を読む材質（上書きなしの部品は追加値を写した元の材質）
+                const LitMaterial* const passParameters =
+                    materialOverride != nullptr
+                        ? materialOverride
+                        : customParameterSource;
                 // 遮蔽パスを描くか
                 const bool drawOccluded =
                     !depthOnly
                     && useCustom
                     && activeCustomEffect->HasOccludedPass()
-                    && materialOverride != nullptr
-                    && materialOverride
+                    && passParameters != nullptr
+                    && passParameters
                         ->CustomParameter(4).w > 0.0f
                     && !wireframe;
                 if (drawOccluded)
@@ -1736,8 +1741,8 @@ namespace LamaPon
                     !depthOnly
                     && useCustom
                     && activeCustomEffect->HasOutline()
-                    && materialOverride != nullptr
-                    && materialOverride
+                    && passParameters != nullptr
+                    && passParameters
                         ->CustomParameter(3).x > 0.0f
                     && !wireframe;
                 if (drawOutline)

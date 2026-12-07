@@ -2225,6 +2225,15 @@ namespace LamaPon
                 {
                     return IsAssignableShaderAsset(path);
                 }
+                if (assetType == "font")
+                {
+                    // DirectWriteで読めるフォントファイルの拡張子
+                    const auto extension = Lowercase(
+                        PathToUtf8(path.extension()));
+                    return extension == ".ttf"
+                        || extension == ".otf"
+                        || extension == ".ttc";
+                }
                 if (assetType == "data")
                 {
                     return IsDataAsset(path)
@@ -5933,7 +5942,7 @@ namespace LamaPon
                         &shadowDistance,
                         0.5f,
                         2.0f,
-                        100.0f,
+                        1000.0f,
                         "%.1f"))
                     {
                         directionalLight->SetShadowDistance(
@@ -5987,6 +5996,36 @@ namespace LamaPon
                     {
                         ImGui::SetTooltip(
                             "0: 均等分割 / 1: 近景を高精細化");
+                    }
+
+                    // 影距離に対する分割境界の比率
+                    auto cascadeSplits =
+                        directionalLight->
+                            ShadowCascadeSplits();
+                    if (ImGui::DragFloat3(
+                        "分割境界の比率",
+                        cascadeSplits.data(),
+                        0.005f,
+                        0.0f,
+                        1.0f,
+                        "%.4f"))
+                    {
+                        directionalLight->
+                            SetShadowCascadeSplits(
+                                cascadeSplits);
+                    }
+                    if (ImGui::IsItemDeactivatedAfterEdit())
+                    {
+                        RecordHistory();
+                    }
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::SetTooltip(
+                            "影距離に対する1〜3番目の境界の位置です。\n"
+                            "使う分の値が0より大きく1未満で、順に増えているときは"
+                            "分割バランスの代わりに使います。\n"
+                            "すべて0なら分割バランスで決めます。\n"
+                            "Unityの既定の4分割は 0.0667 / 0.2 / 0.4667 です。");
                     }
 
                     // 影の不透明度
@@ -12360,6 +12399,23 @@ namespace LamaPon
                 if (ImGui::IsItemDeactivatedAfterEdit())
                 {
                     RecordHistory();
+                }
+
+                // 書体を探すフォントファイル(なしはシステムの書体)
+                std::string fontAsset = PathToUtf8(text->FontAsset());
+                if (DrawAssetReferenceField(
+                        "フォントファイル",
+                        nlohmann::json{ { "assetType", "font" } },
+                        fontAsset))
+                {
+                    text->SetFontAsset(PathFromUtf8(fontAsset));
+                    RecordHistory();
+                }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip(
+                        "TTF・OTF・TTCを指定すると、ゲームに同梱したファイルから書体を探します。\n"
+                        "書体名がファイルに無ければ先頭の書体で描きます。なしはWindowsの書体です。");
                 }
 
                 // 文字の表示サイズ

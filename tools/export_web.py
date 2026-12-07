@@ -489,6 +489,10 @@ PORTABLE_UNSUPPORTED_COMPONENT_METHODS = {
         "TargetTextureWidth",
         "ViewMatrix"
     ),
+    "DirectionalLightComponent": (
+        "SetShadowCascadeSplits",
+        "ShadowCascadeSplits",
+    ),
     "MeshCollider3DComponent": (
         "CollectTriangles",
         "CollisionMask",
@@ -905,7 +909,7 @@ PORTABLE_SCENE_COMPONENT_ARRAY_FIELDS = {
     "hoveredColor", "pressedColor", "disabledColor", "textColor",
     "fallbackSize", "layoutSize", "sourceRect", "factor", "baseColor",
     "emissiveColor", "targetClearColor", "border", "centerOfMass",
-    "tipOffset", "spriteBindPose",
+    "tipOffset", "spriteBindPose", "shadowCascadeSplits",
 }
 PORTABLE_SCENE_COMPONENT_OBJECT_FIELDS = {"properties", "constraints", "rest"}
 PORTABLE_SCENE_COMPONENT_OBJECT_FIELD_TYPES = {
@@ -981,7 +985,7 @@ PORTABLE_SCENE_COMPONENT_UNSUPPORTED_FIELDS = {
     "DirectionalLight": {
         "castsShadows", "shadowDistance", "shadowBias", "shadowNormalBias",
         "shadowStrength", "shadowCascadeCount", "shadowSplitLambda",
-        "angularDiameterDegrees",
+        "shadowCascadeSplits", "angularDiameterDegrees",
     },
     "PointLight": {"castsShadows", "shadowBias", "shadowStrength"},
     "SpotLight": {

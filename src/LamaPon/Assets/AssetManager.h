@@ -39,6 +39,8 @@ namespace DirectX
 
 struct ID2D1Factory;
 struct IDWriteFactory;
+struct IDWriteFontCollection;
+struct IDWriteFontFileLoader;
 struct IWICImagingFactory;
 
 namespace LamaPon
@@ -393,12 +395,14 @@ namespace LamaPon
             ReloadDataAsset(
                 const std::filesystem::path& path);
 
-        // メインスレッドで白い文字画像を共有する(text: 表示文字列, fontFamily: 書体名, fontSize: 文字サイズ, layout: 配置と折り返し)。
+        // メインスレッドで白い文字画像を共有する(text: 表示文字列, fontFamily: 書体名, fontSize: 文字サイズ, layout: 配置と折り返し, fontAsset: 書体を探すフォントファイルで空はシステムの書体)。
+        // フォントファイルに書体名が無ければファイル先頭の書体を使い、読めなければ警告してシステムの書体で描く。
         [[nodiscard]] std::shared_ptr<const TextTextureAsset> LoadTextTexture(
             std::string_view text,
             std::string_view fontFamily,
             float fontSize,
-            const TextLayoutOptions& layout = {});
+            const TextLayoutOptions& layout = {},
+            const std::filesystem::path& fontAsset = {});
 
         // モデル準備完了後に全キャッシュと段階転送を破棄する。
         void Clear() noexcept;
@@ -595,6 +599,23 @@ namespace LamaPon
         bool m_modelUploadThrottled{};
         // 共有する白い文字画像
         std::unordered_map<std::wstring, TextCacheEntry> m_textCache;
+
+        // フォントファイルから作った書体集合
+        struct FontFileCollection final
+        {
+            // 読めなかったファイルはnullptrのまま、再読み込みは無効化まで行わない
+            Microsoft::WRL::ComPtr<IDWriteFontCollection> collection;
+            // ファイル内の先頭の書体名
+            std::wstring firstFamily;
+        };
+        // フォントファイルの書体集合を共有し、読めなければnullptrを返す(fontAsset: フォントファイル, familyName: 探す書体名で、集合に無ければ先頭の書体名へ置き換える)。
+        [[nodiscard]] IDWriteFontCollection* FontFileCollectionFor(
+            const std::filesystem::path& fontAsset,
+            std::wstring& familyName);
+        // 解決済みパスのキー別の書体集合
+        std::unordered_map<std::wstring, FontFileCollection> m_fontFileCollections;
+        // メモリ上のフォントファイルの読み込み口
+        Microsoft::WRL::ComPtr<IDWriteFontFileLoader> m_fontFileLoader;
 
         // 文字画像の使用順序
         std::uint64_t m_textCacheClock{};

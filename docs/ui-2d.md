@@ -465,6 +465,11 @@ Windowsでは、TextRendererのシーン／Prefab JSONに`fontWeight`を指定�
 `SetFontWeight()`を呼ぶと文字の太さを調整できます。既定は400で、太字は700です。
 WebなどのPortable出力では標準の太さで表示されます。
 
+TextRendererの`fontAsset`（`SetFontAsset()`、Inspectorの「フォントファイル」）にTTF・OTF・TTCを指定すると、
+WindowsでもWeb出力と同じく、ゲームに同梱したファイルから書体を探します。Windowsにその書体が入っていないPCでも同じ字形になります。
+`fontFamily`の書体がファイルに無いときはファイル先頭の書体で描き、ファイルを読めないときは警告を出してシステムの書体で描きます。
+ファイルに無い太さ（例: Mediumだけのファイルに`fontWeight` 700）は、DirectWriteが太らせて描きます。
+
 ### 数字が変わり続ける表示のコツ
 
 文字テクスチャは**文字列ごとに1枚**作られます。

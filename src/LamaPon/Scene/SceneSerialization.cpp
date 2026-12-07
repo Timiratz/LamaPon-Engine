@@ -1103,6 +1103,14 @@ namespace
                 directionalLight->ShadowCascadeCount();
             result["shadowSplitLambda"] =
                 directionalLight->ShadowSplitLambda();
+            // 分割境界の比率
+            const auto& cascadeSplits =
+                directionalLight->ShadowCascadeSplits();
+            result["shadowCascadeSplits"] = Json::array({
+                cascadeSplits[0],
+                cascadeSplits[1],
+                cascadeSplits[2]
+            });
             result["angularDiameterDegrees"] =
                 directionalLight->AngularDiameterDegrees();
         }
@@ -1950,6 +1958,15 @@ namespace
         {
             result["text"] = text->Text();
             result["fontFamily"] = text->FontFamily();
+            // 書体を探すフォントファイル(未指定の文字は項目を書かない)
+            if (!text->FontAsset().empty())
+            {
+                SerializeAssetReference(
+                    result,
+                    "fontAsset",
+                    text->FontAsset(),
+                    database);
+            }
             result["fontSize"] = text->FontSize();
             if (text->FontWeight() != 400)
                 result["fontWeight"] = text->FontWeight();
@@ -2502,6 +2519,15 @@ namespace
             // 既存Game Moduleとのコンストラクター互換を保ち、角直径は追加後に設定します。
             directionalLight.SetAngularDiameterDegrees(
                 value.value("angularDiameterDegrees", 0.53f));
+            // 分割境界の比率が無い既存シーンは、対数分割比率を使います。
+            if (value.contains("shadowCascadeSplits"))
+            {
+                // 読み込んだ分割境界の比率
+                const auto splits = ReadFloat3(
+                    value.at("shadowCascadeSplits"));
+                directionalLight.SetShadowCascadeSplits(
+                    { splits.x, splits.y, splits.z });
+            }
             component = &directionalLight;
         }
         else if (type == "PointLight")
@@ -3710,6 +3736,11 @@ namespace
                         "verticalAlignment",
                         std::string("Top"))));
             text.SetFontWeight(value.value("fontWeight", 400));
+            text.SetFontAsset(
+                ReadAssetReference(
+                    value,
+                    "fontAsset",
+                    database));
             text.SetSortOrder(
                 value.value("sortOrder", 0));
             component = &text;

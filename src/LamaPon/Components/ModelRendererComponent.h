@@ -481,6 +481,7 @@ namespace LamaPon
         // 再読込後の描画能力から静的で不透明なまとめ描画の可否を返す。
         [[nodiscard]] bool CanBeInstanced() const;
         // モデル・材質・共有効果からプロセス内のバッチ識別値を返す。
+        // 材質の追加値（CustomParameters／CustomVectors）は含めず、D3D11のまとめ描画が追加値の組ごとに定数を切り替えて描く。
         [[nodiscard]] std::uint64_t
             InstanceBatchKey() const noexcept;
         // 同一バッチの描画器を詳細度ごとにまとめて描く(batch: 借用するモデル描画器一覧, view: ビュー行列, projection: 射影行列)。

@@ -896,6 +896,7 @@ class NativeExportToolTests(unittest.TestCase):
         )
         script_api = {
             "SetText", "Text", "SetFontFamily", "FontFamily",
+            "SetFontAsset", "FontAsset",
             "SetFontSize", "FontSize", "SetColor", "Color",
             "SetLayoutSize", "LayoutSize", "SetWordWrap", "WordWrap",
             "SetHorizontalAlignment", "HorizontalAlignment",
