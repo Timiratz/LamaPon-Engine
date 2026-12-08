@@ -1199,6 +1199,15 @@ namespace LamaPon
                         usesAlpha = false;
                     }
                 }
+                // 影はMeshRendererと同じく通常色の先頭パスで描き、半透明合成の宣言では外さない。
+                // 基本色・埋込の透明度による半透明だけは影から省く。
+                if (depthOnly
+                    && !depthPrepass
+                    && usesAlpha)
+                {
+                    usesAlpha =
+                        primitive.alpha || effectiveAlpha < 0.999f;
+                }
                 if (usesAlpha != alphaPass)
                 {
                     continue;
@@ -1842,7 +1851,16 @@ namespace LamaPon
                         const auto& renderState =
                             activeCustomEffect->ColorPassRenderState(
                                 passIndex);
-                        applyDrawState(&renderState);
+                        // 不透明段階の深度・影は合成せず深度を書き、面の向きだけ宣言に合わせる（MeshRendererと同じ）。
+                        // 深度描画用に直した描画状態
+                        ShaderRenderState depthState = renderState;
+                        depthState.blend = ShaderBlendMode::Opaque;
+                        depthState.depthWrite = true;
+                        depthState.depthTest = true;
+                        applyDrawState(
+                            depthOnly && !alphaPass
+                                ? &depthState
+                                : &renderState);
                         context->IASetInputLayout(
                             (*activeColorInputLayouts)[passIndex].Get());
                         activeCustomEffect->Apply(context);
@@ -1862,6 +1880,19 @@ namespace LamaPon
                             && activeCustomEffect->RenderState().declared
                         ? &activeCustomEffect->RenderState()
                         : nullptr;
+                // 不透明段階の深度・影は合成せず深度を書き、面の向きだけ宣言に合わせる。
+                // 深度描画用に直した描画状態
+                ShaderRenderState directDepthState{};
+                if (depthOnly
+                    && !alphaPass
+                    && directRenderState != nullptr)
+                {
+                    directDepthState = *directRenderState;
+                    directDepthState.blend = ShaderBlendMode::Opaque;
+                    directDepthState.depthWrite = true;
+                    directDepthState.depthTest = true;
+                    directRenderState = &directDepthState;
+                }
                 applyDrawState(directRenderState);
                 context->IASetInputLayout(
                     useCutout

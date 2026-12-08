@@ -125,6 +125,18 @@ if (ScreenAmbientOcclusionParameters.z >= 0.5f)
 掛ける先は**環境光やIBLの項だけ**にしてください。
 直接光へ掛けると影の中が二重に暗くなり、汚れのように見えます。
 
+### 影を受けない材質
+
+`LamaPonLit.hlsl`をincludeする**前**に次の1行を書くと、その材質は平行光・スポット・点光源の影を受けません（影の可視率が常に1になります）。
+影を落とす側には影響しません。Unityの組み込みパイプラインで、透明モードの材質が影を落とすのに影を受けないのと同じ見え方にしたいときに使います。
+
+```hlsl
+#define LAMAPON_RECEIVE_SHADOWS 0
+#include "LamaPonLit.hlsl"
+```
+
+書かなければ従来どおり影を受けます。
+
 ## シェーダー宣言（HLSLへ書く設定）
 
 シェーダーのコメント内へ宣言を書くと、エディターとエンジンが読み取って**パラメーターの名前付け・テクスチャ枠の追加・描画状態の指定**ができます。
@@ -814,6 +826,10 @@ Materialでは同じ`role`を複数回書けます。同じroleのpassはJSONの
 深度prepassとshadow passは、透明な重ね描画を何度も深度へ加えないよう、通常描画の
 先頭passだけを使います。カラー、インスタンシング、アウトライン、遮蔽表示は対応する
 roleの全passを宣言順に使います。
+
+深度prepassは、先頭passが不透明以外の`blend`か`zWrite: false`を宣言した材質を描きません。
+shadow passはその材質も描き、合成を使わず深度を書きます（`cull`だけ宣言どおり）。半透明の材質も影を落とします。
+MeshRendererとModelRendererで同じです。基本色のアルファが1未満の材質は、どちらのpassにも描きません。
 
 `renderState`はpassごとに適用されます。`zTest`は`LessEqual`／`Always`、
 `cull`は`Back`／`Front`／`Off`、`blend`は`Opaque`／`Alpha`／`Additive`／

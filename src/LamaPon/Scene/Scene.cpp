@@ -2892,6 +2892,7 @@ namespace LamaPon
                                 text->HorizontalAlignment(),
                                 text->VerticalAlignment());
                         duplicateText.SetFontWeight(text->FontWeight());
+                        duplicateText.SetOverflow(text->Overflow());
                         duplicateText.SetFontAsset(text->FontAsset());
                         duplicateText.SetSortOrder(
                             text->SortOrder());

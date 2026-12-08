@@ -1194,6 +1194,12 @@ float3 EvaluateEnvironment(
             * albedo;
 }
 
+// 影を受けない材質は、このファイルをincludeする前に `#define LAMAPON_RECEIVE_SHADOWS 0` を書く。
+// 平行光・スポット・点光源の影をすべて1（影なし）として扱う（Unityの組み込みパイプラインで半透明が影を受けないのと同じ）。
+#ifndef LAMAPON_RECEIVE_SHADOWS
+#define LAMAPON_RECEIVE_SHADOWS 1
+#endif
+
 // 指定Cascadeの3×3 PCFで光の可視率を返す(worldPosition: 表面のWorld位置, normal: World単位法線, cascadeIndex: 0～3のCascade番号)。
 float SampleDirectionalShadowCascade(
     float3 worldPosition,
@@ -1258,7 +1264,8 @@ float EvaluateDirectionalShadow(
     float3 normal,
     uint lightIndex)
 {
-    if (ShadowParameters.x < 0.5f
+    if (!LAMAPON_RECEIVE_SHADOWS
+        || ShadowParameters.x < 0.5f
         || lightIndex + 1u
             != (uint)ShadowParameters.x)
     {
@@ -1344,7 +1351,8 @@ float EvaluateSpotShadow(
     // スポット影の補正と強度設定
     const float4 parameters =
         SpotShadowParameters[slot];
-    if (parameters.w < 0.5f)
+    if (!LAMAPON_RECEIVE_SHADOWS
+        || parameters.w < 0.5f)
     {
         return 1.0f;
     }
@@ -1409,7 +1417,8 @@ float EvaluatePointShadow(
     float3 lightPosition,
     float range)
 {
-    if (PointShadowParameters.x < 0.5f
+    if (!LAMAPON_RECEIVE_SHADOWS
+        || PointShadowParameters.x < 0.5f
         || lightIndex + 1u
             != (uint)PointShadowParameters.x)
     {

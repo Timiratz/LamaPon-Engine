@@ -4,6 +4,7 @@
 #include <objbase.h>
 #include <wrl/client.h>
 
+#include <cmath>
 #include <cstddef>
 #include <exception>
 #include <filesystem>
@@ -292,6 +293,57 @@ namespace
     }
 }
 
+namespace
+{
+    // はみ出しを切らない指定で、配置領域の外の行まで画像に含めることを確認
+    void TestOverflowKeepsLinesOutsideTheLayout()
+    {
+        // テスト用WARP device
+        const auto gpu = CreateWarpDevice();
+        // text textureを作成・保持する資産管理
+        LamaPon::AssetManager assets(
+            gpu.device.Get(),
+            gpu.context.Get());
+
+        // 2行に折り返して高さからはみ出す中央揃えの配置
+        LamaPon::TextLayoutOptions layout;
+        layout.size = { 133.0f, 33.0f };
+        layout.wordWrap = true;
+        layout.horizontalAlignment = LamaPon::TextHorizontalAlignment::Center;
+        layout.verticalAlignment = LamaPon::TextVerticalAlignment::Center;
+        // 配置領域で切る画像
+        const auto clipped = assets.LoadTextTexture(
+            "Assigned to StaffRoom", "Yu Gothic UI", 24.0f, layout);
+        layout.overflow = true;
+        // はみ出しを含める画像
+        const auto overflowing = assets.LoadTextTexture(
+            "Assigned to StaffRoom", "Yu Gothic UI", 24.0f, layout);
+
+        Require(
+            clipped != nullptr && overflowing != nullptr
+                && clipped.get() != overflowing.get(),
+            "the overflow setting must be part of the cache key");
+        Require(
+            clipped->height == 37u
+                && clipped->overflowLeft == 0.0f
+                && clipped->overflowTop == 0.0f
+                && clipped->layoutCenterY == 18.5f,
+            "clipped text must keep the layout-sized image");
+        Require(
+            overflowing->width == clipped->width,
+            "wrapped lines that fit the width must not widen the image");
+        Require(
+            overflowing->overflowTop > 0.0f
+                && overflowing->height > clipped->height + overflowing->overflowTop,
+            "overflowing lines must extend the image above and below the layout");
+        Require(
+            std::abs(overflowing->layoutCenterY
+                - (2.0f + overflowing->overflowTop + 16.5f)) < 0.001f
+                && overflowing->layoutCenterX == clipped->layoutCenterX,
+            "the layout centre must stay where the clipped image had it");
+    }
+}
+
 // TextTexture cache hit・上限退避・clear処理を検証します。
 int main()
 {
@@ -309,6 +361,7 @@ int main()
         TestReferencedEntriesSurvive();
         TestClearResetsAccounting();
         TestFontAssetUsesTheFileCollection();
+        TestOverflowKeepsLinesOutsideTheLayout();
     }
     // テスト例外を標準エラーと失敗終了コードへ変換
     catch (const std::exception& error)

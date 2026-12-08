@@ -1973,6 +1973,9 @@ namespace
             result["color"] = ToJson(text->Color());
             result["layoutSize"] = ToJson(text->LayoutSize());
             result["wordWrap"] = text->WordWrap();
+            // はみ出しを切らない指定(既定の切る文字は項目を書かない)
+            if (text->Overflow())
+                result["overflow"] = true;
             result["horizontalAlignment"] =
                 TextHorizontalAlignmentName(text->HorizontalAlignment());
             result["verticalAlignment"] =
@@ -3736,6 +3739,7 @@ namespace
                         "verticalAlignment",
                         std::string("Top"))));
             text.SetFontWeight(value.value("fontWeight", 400));
+            text.SetOverflow(value.value("overflow", false));
             text.SetFontAsset(
                 ReadAssetReference(
                     value,

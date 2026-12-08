@@ -2112,6 +2112,7 @@ explicit TextRendererComponent(
 | `SetText` | `text` : 表示する文字列（UTF-8） | 文字を変えます。日本語もそのまま使えます |
 | `SetFontSize` | `size` : 文字の大きさ | 単位はピクセルです |
 | `SetColor` | `color` : 色（RGBA） | 文字の色を変えます |
+| `SetOverflow` | `overflow` : bool | Windowsでtrueにすると、`layoutSize`の枠からはみ出した文字も描きます。位置合わせは枠が基準です。既定のfalseは枠の外を切ります。シーンでは`"overflow": true` |
 | `SetSortOrder` | `order` : 整数 | 描画順。大きいほど手前 |
 
 **サンプル**
