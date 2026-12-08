@@ -12462,6 +12462,14 @@ namespace LamaPon
                     ImGui::TextDisabled("折り返しにはレイアウト幅を指定してください");
                 }
 
+                // レイアウトサイズからはみ出した文字を切らずに描くか
+                bool overflow = text->Overflow();
+                if (ImGui::Checkbox("はみ出しを切らない", &overflow))
+                {
+                    text->SetOverflow(overflow);
+                    RecordHistory();
+                }
+
                 // 横揃え方法の候補
                 constexpr const char* horizontalAlignmentNames[] = {
                     "左揃え",

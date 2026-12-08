@@ -146,6 +146,12 @@ namespace LamaPon
         std::uint32_t width{};
         // 文字画像の高さ
         std::uint32_t height{};
+        // はみ出しで左・上へ広げた画素数（広げていなければ0）
+        float overflowLeft{};
+        float overflowTop{};
+        // 配置領域の中心の画像内位置（広げていなければ画像の中央）
+        float layoutCenterX{};
+        float layoutCenterY{};
     };
 
     struct AssetPrefetchReport final

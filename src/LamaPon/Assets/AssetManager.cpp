@@ -3375,6 +3375,7 @@ namespace LamaPon
             static_cast<int>(layout.verticalAlignment));
         cacheKey += L',';
         cacheKey += layout.wordWrap ? L'1' : L'0';
+        cacheKey += layout.overflow ? L'1' : L'0';
         cacheKey += L'\x1f';
         cacheKey += wideText;
 
@@ -3474,14 +3475,41 @@ namespace LamaPon
             textLayout->GetMetrics(&metrics),
             "IDWriteTextLayout::GetMetrics");
 
+        // はみ出しを描く指定で、配置領域の外へ出た文字の左・上・右・下の画素数(整数にして文字を画素に揃える)
+        float overflowLeft = 0.0f;
+        float overflowTop = 0.0f;
+        float overflowRight = 0.0f;
+        float overflowBottom = 0.0f;
+        if (layout.overflow)
+        {
+            if (constrainedWidth)
+            {
+                overflowLeft = std::ceil(std::max(0.0f, -metrics.left));
+                overflowRight = std::ceil(std::max(
+                    0.0f,
+                    metrics.left + metrics.width - maximumWidth));
+            }
+            if (constrainedHeight)
+            {
+                overflowTop = std::ceil(std::max(0.0f, -metrics.top));
+                overflowBottom = std::ceil(std::max(
+                    0.0f,
+                    metrics.top + metrics.height - maximumHeight));
+            }
+        }
+
         // 余白追加前の描画横幅
         const float renderedWidth =
-            constrainedWidth
+            (constrainedWidth
                 ? maximumWidth
-                : metrics.widthIncludingTrailingWhitespace;
+                : metrics.widthIncludingTrailingWhitespace)
+            + overflowLeft
+            + overflowRight;
         // 余白追加前の描画高さ
         const float renderedHeight =
-            constrainedHeight ? maximumHeight : metrics.height;
+            (constrainedHeight ? maximumHeight : metrics.height)
+            + overflowTop
+            + overflowBottom;
         // 文字画像の横幅
         const std::uint32_t width = std::max(
             static_cast<std::uint32_t>(
@@ -3533,7 +3561,7 @@ namespace LamaPon
         renderTarget->BeginDraw();
         renderTarget->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
         renderTarget->DrawTextLayout(
-            D2D1::Point2F(2.0f, 2.0f),
+            D2D1::Point2F(2.0f + overflowLeft, 2.0f + overflowTop),
             textLayout.Get(),
             brush.Get());
         ThrowIfFailed(
@@ -3588,6 +3616,17 @@ namespace LamaPon
         auto asset = std::make_shared<TextTextureAsset>();
         asset->width = width;
         asset->height = height;
+        asset->overflowLeft = overflowLeft;
+        asset->overflowTop = overflowTop;
+        // 広げていない軸は従来どおり画像の中央を配置領域の中心にする
+        asset->layoutCenterX =
+            overflowLeft > 0.0f || overflowRight > 0.0f
+                ? 2.0f + overflowLeft + maximumWidth * 0.5f
+                : static_cast<float>(width) * 0.5f;
+        asset->layoutCenterY =
+            overflowTop > 0.0f || overflowBottom > 0.0f
+                ? 2.0f + overflowTop + maximumHeight * 0.5f
+                : static_cast<float>(height) * 0.5f;
         if (m_backend != nullptr)
         {
             // 画像資源の生成設定

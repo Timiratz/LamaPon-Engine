@@ -117,6 +117,12 @@ namespace LamaPon
         RefreshTexture();
     }
 
+    void TextRendererComponent::SetOverflow(const bool overflow)
+    {
+        m_layout.overflow = overflow;
+        RefreshTexture();
+    }
+
     void TextRendererComponent::SetHorizontalAlignment(
         const TextHorizontalAlignment alignment)
     {
@@ -183,8 +189,8 @@ namespace LamaPon
             position.x += offset.x;
             position.y += offset.y;
         }
-        // 文字画像の基準位置ピクセル
-        XMFLOAT2 origin{};
+        // 文字画像の基準位置ピクセル(はみ出しで広げた画像でも配置領域の左上を基準にする)
+        XMFLOAT2 origin{ m_texture->overflowLeft, m_texture->overflowTop };
         // 文字画像から表示へのXY倍率
         XMFLOAT2 scale{
             std::sqrt(world._11 * world._11 + world._12 * world._12),
@@ -213,8 +219,8 @@ namespace LamaPon
                 rect.minimum.x + rectSize.x * 0.5f,
                 rect.minimum.y + rectSize.y * 0.5f };
             origin = {
-                static_cast<float>(m_texture->width) * 0.5f,
-                static_cast<float>(m_texture->height) * 0.5f };
+                m_texture->layoutCenterX,
+                m_texture->layoutCenterY };
             if (m_layout.size.x > 0.0f)
             {
                 scale.x *=

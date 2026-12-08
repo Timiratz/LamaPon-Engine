@@ -765,8 +765,10 @@ PORTABLE_UNSUPPORTED_COMPONENT_METHODS = {
     "TextRendererComponent": (
         "DescribeDrawEvent",
         "FontWeight",
+        "Overflow",
         "RenderSortOrder",
         "SetFontWeight",
+        "SetOverflow",
     ),
     "TransformAnimatorComponent": (
         "ClipPath",
@@ -852,7 +854,7 @@ PORTABLE_SCENE_COMPONENT_BOOLEAN_FIELDS = {
     "enabled", "wireframe", "materialOverride", "animationLoop",
     "animationPlayOnStart", "trigger", "kinematic", "useGravity",
     "looping", "additive", "playOnStart", "loop", "spatial",
-    "interactable", "navigationEnabled", "circularHitArea", "wordWrap",
+    "interactable", "navigationEnabled", "circularHitArea", "wordWrap", "overflow",
     "alwaysVisible", "castsShadows", "applyRootMotion", "useLegacyShading",
     "preserveEmbeddedMaterialColor", "reloadCurrentScene", "loadTargetAdditive",
     "streaming", "previewInEditor", "worldOverlay", "interpolate",
@@ -997,7 +999,7 @@ PORTABLE_SCENE_COMPONENT_UNSUPPORTED_FIELDS = {
         "worldOverlay",
     },
     "SpriteRenderer": {"shader", "customParameters", "renderTexture"},
-    "TextRenderer": {"fontWeight"},
+    "TextRenderer": {"fontWeight", "overflow"},
     "UIButton": {"loadTargetAdditive"},
     "UIImage": {"border", "renderTexture"},
     "AudioSource": {"streaming"},
@@ -4904,6 +4906,12 @@ def validate_portable_contract(
                     ))
             # TextRendererのフォント設定を検査します。
             if component_type == "TextRenderer":
+                if component.get("overflow", False) is True:
+                    findings.append(finding(
+                        "warning", "unsupported-portable-text-overflow",
+                        f"「{name}」のTextRendererで指定したoverflowはPortable出力に反映されません。",
+                        "Portable出力では配置領域に収まる文字を確認してください。",
+                    ))
                 if component.get("fontWeight", 400) != 400:
                     findings.append(finding(
                         "warning", "unsupported-portable-font-weight",

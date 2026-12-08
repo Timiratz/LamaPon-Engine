@@ -85,6 +85,11 @@ namespace LamaPon
         // 自動折り返しの指定を返します。
         [[nodiscard]] bool WordWrap() const noexcept { return m_layout.wordWrap; }
 
+        // 配置サイズからはみ出した文字を切らずに描くか設定して画像を更新します(overflow: TextMeshProのOverflowと同じく切らない指定)。
+        void SetOverflow(bool overflow);
+        // はみ出した文字を切らずに描く指定を返します。
+        [[nodiscard]] bool Overflow() const noexcept { return m_layout.overflow; }
+
         // 横位置合わせを設定して画像を更新します(alignment: 幅指定時の横位置合わせ)。
         void SetHorizontalAlignment(TextHorizontalAlignment alignment);
         // 横位置合わせの指定を返します。

@@ -41,6 +41,9 @@ namespace LamaPon
         };
         // 幅指定時の自動折り返し
         bool wordWrap{};
+        // 幅・高さを指定した領域からはみ出した文字も切らずに描く（TextMeshProのOverflowと同じ）。
+        // 位置合わせは領域を基準にしたまま、画像だけをはみ出した分まで広げる。
+        bool overflow{};
         // 400が標準、700が太字。
         std::uint16_t fontWeight{ 400 };
     };

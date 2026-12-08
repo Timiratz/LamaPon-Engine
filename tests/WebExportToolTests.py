@@ -795,6 +795,26 @@ class WebExportToolTests(unittest.TestCase):
             self.assertEqual(len(warnings), 1, findings)
             self.assertEqual(warnings[0]["level"], "warning")
 
+    def test_portable_export_warns_when_text_overflow_is_enabled(self):
+        with tempfile.TemporaryDirectory(prefix="lamapon-web-") as directory:
+            root = Path(directory)
+            project = self._portable_fixture(root, scene=json.dumps({
+                "format": "LamaPonScene", "mainCamera": 1,
+                "objects": [{
+                    "id": 1, "name": "Camera", "components": [
+                        {"type": "Camera"},
+                        {"type": "TextRenderer", "overflow": False},
+                        {"type": "TextRenderer", "overflow": True},
+                    ],
+                }],
+            }))
+            findings = EXPORT_WEB.validate_web_compatibility(
+                root, project, "webgl2-basic-3d", "lamapon-web-target")
+            warnings = [item for item in findings
+                        if item["code"] == "unsupported-portable-text-overflow"]
+            self.assertEqual(len(warnings), 1, findings)
+            self.assertEqual(warnings[0]["level"], "warning")
+
     def test_portable_scene_object_field_differences_are_diagnosed(self):
         with tempfile.TemporaryDirectory(prefix="lamapon-web-") as directory:
             root = Path(directory)

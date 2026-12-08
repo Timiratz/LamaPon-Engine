@@ -859,7 +859,8 @@ int RunTest(const std::string_view suite)
                     { 25.0f, child.Id() }
                 },
                 80.0f);
-        child.AddComponent<LamaPon::TextRendererComponent>(
+        // savedText: 保存する文字描画。
+        auto& savedText = child.AddComponent<LamaPon::TextRendererComponent>(
             "日本語テキスト",
             "Yu Gothic UI",
             28.0f,
@@ -867,8 +868,9 @@ int RunTest(const std::string_view suite)
             DirectX::XMFLOAT2{ 320.0f, 96.0f },
             true,
             LamaPon::TextHorizontalAlignment::Center,
-            LamaPon::TextVerticalAlignment::Bottom)
-            .SetFontAsset("fonts/Example-Medium.ttf");
+            LamaPon::TextVerticalAlignment::Bottom);
+        savedText.SetFontAsset("fonts/Example-Medium.ttf");
+        savedText.SetOverflow(true);
 
         // cameraObject: 保存元sceneのcamera GameObject。
         auto& cameraObject = source.CreateGameObject("カメラ");
@@ -2283,6 +2285,7 @@ int RunTest(const std::string_view suite)
                 && NearlyEqual(text->LayoutSize().y, 96.0f),
             "Text layout size was not restored.");
         Require(text->WordWrap(), "Text word wrapping was not restored.");
+        Require(text->Overflow(), "Text overflow was not restored.");
         Require(
             text->FontAsset() == std::filesystem::path("fonts/Example-Medium.ttf"),
             "Text font asset was not restored.");
